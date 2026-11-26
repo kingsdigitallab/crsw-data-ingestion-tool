@@ -67,6 +67,7 @@ from crsw_web.version import release
 
 from . import audit
 from . import embed as embed_mod
+from . import extents as extents_mod
 from . import index as index_mod
 from . import passages as passages_mod
 from . import recategorise as recat
@@ -135,6 +136,16 @@ def build_parser() -> argparse.ArgumentParser:
     ix.add_argument("--embed", action="store_true",
                     help="also refresh embeddings.parquet through the LLM platform "
                          "(needs PROMOTER_LLM_BASE_URL and PROMOTER_LLM_API_KEY)")
+
+    ex = sub.add_parser("extents", help="rebuild the bounding boxes of spatial datasets "
+                                        "and the index that shows them "
+                                        "(needs PROMOTER_EXTENTS=1)")
+    ex.add_argument("--env-file", default=".env.promoter",
+                    help="local env file to load (default .env.promoter)")
+    ex.add_argument("--dataset", help="only this dataset identifier")
+    ex.add_argument("--strand", help="only this strand")
+    ex.add_argument("--dry-run", action="store_true",
+                    help="read the files and report; write nothing")
 
     ps = sub.add_parser("passages", help="rebuild the passages behind search inside "
                                          "documents (needs PROMOTER_PASSAGES=1)")
@@ -208,7 +219,7 @@ def _write_index(cfg, client, log, dry_run: bool, changed: int,
     if not changed:
         return _embed_if_model_changed(cfg, client, log, vocab_doc)
     try:
-        rows_ = index_mod.rows(client, cfg.s3_bucket)
+        rows_ = _index_rows(cfg, client)
         keys_ = index_mod.write(client, cfg.s3_bucket, cfg.index_prefix, rows_)
     except Exception as e:
         log.write("index_write_failed", error=str(e))
@@ -226,6 +237,83 @@ def _write_index(cfg, client, log, dry_run: bool, changed: int,
     if summary:
         log.write("embeddings_written", **summary)
     return summary
+
+
+def _index_rows(cfg, client) -> list:
+    """Every record in place as an index row, with its bounding box
+    where the extents layer is on and holds one for it."""
+    rows_ = index_mod.rows(client, cfg.s3_bucket)
+    if cfg.extents_enabled:
+        extents_mod.attach(rows_, extents_mod.read(client, cfg.s3_bucket, cfg.index_prefix),
+                           cfg.extent_sensitivities)
+    return rows_
+
+
+def _refresh_extent(cfg, client, lines, prefix, rec, emit) -> Optional[bool]:
+    """Bring one dataset's line in `lines` up to date with its files.
+    True when `lines` changed, False when it did not, None when the
+    dataset failed (its old line is kept). A dataset whose sensitivity
+    is not on the list has no line, and loses one made before. Datasets
+    with no spatial file are passed over without a word."""
+    if rec is None or rec.get("sensitivity") not in cfg.extent_sensitivities:
+        reason = ("no record in place" if rec is None else
+                  "sensitivity %s not in PROMOTER_EXTENT_SENSITIVITIES" % rec.get("sensitivity"))
+        if prefix in lines:
+            del lines[prefix]
+            emit("extents_removed", prefix=prefix, reason=reason)
+            return True
+        return False
+    before = lines.get(prefix)
+    try:
+        s = extents_mod.refresh(client, cfg.s3_bucket, lines, prefix, rec,
+                                cfg.extents_max_file_bytes)
+    except Exception as e:
+        if before is None:
+            lines.pop(prefix, None)
+        else:
+            lines[prefix] = before
+        emit("extents_failed", prefix=prefix, error=str(e))
+        return None
+    if s.spatial:
+        emit("extents_written", **s.as_dict())
+    return lines.get(prefix) is not before
+
+
+def _write_extents(cfg, client, log, prefixes, dry_run: bool) -> None:
+    """After a real run, before the index: the bounding boxes of the
+    datasets it promoted. A failure is logged and never fails the run;
+    `promoter extents` rebuilds the layer."""
+    if not cfg.extents_enabled or dry_run or not prefixes:
+        return
+    if not extents_mod.available():
+        log.write("extents_skipped", prefix=None, reason="the GDAL packages are not installed")
+        return
+    try:
+        lines = extents_mod.read(client, cfg.s3_bucket, cfg.index_prefix)
+        changed = [_refresh_extent(cfg, client, lines, prefix,
+                                   _record_in_place(client, cfg.s3_bucket, prefix), log.write)
+                   for prefix in prefixes]
+        if any(changed):
+            extents_mod.write(client, cfg.s3_bucket, cfg.index_prefix, lines)
+    except Exception as e:
+        log.write("extents_failed", prefix=None, error=str(e))
+
+
+def _drop_extents(cfg, client, log, identifiers) -> None:
+    """A removed dataset's line goes with it, whether or not the layer
+    is still switched on."""
+    if not cfg.index_prefix or not identifiers:
+        return
+    try:
+        lines = extents_mod.read(client, cfg.s3_bucket, cfg.index_prefix)
+        gone = [i for i in identifiers if lines.pop(i, None) is not None]
+        if gone:
+            extents_mod.write(client, cfg.s3_bucket, cfg.index_prefix, lines)
+    except Exception as e:
+        log.write("extents_failed", prefix=None, error=str(e))
+        return
+    for identifier in gone:
+        log.write("extents_removed", prefix=identifier, reason="no record in place")
 
 
 def _embed_if_model_changed(cfg, client, log, vocab_doc: Optional[dict] = None
@@ -530,7 +618,10 @@ def cmd_run(args) -> int:
     else:
         replay_state, replayed, replay_failed = _replay_vocabulary(
             cfg, client, log, vocab_dict, source, provider_slugs, place_codes, args.dry_run)
-    # Replay changes records, never files: the passages are not touched.
+    # Replay changes records, never files: the passages and the extents
+    # are not touched by it. The extents come first so the index that is
+    # about to be written carries them.
+    _write_extents(cfg, client, log, promoted_prefixes, args.dry_run)
     summary = _write_index(cfg, client, log, args.dry_run, promoted + replayed,
                            vocab_doc=vocab_dict)
     if summary and summary.get("model_changed"):
@@ -646,6 +737,7 @@ def cmd_remove(args) -> int:
         remaining = [r["identifier"] for r in index_rows if r["identifier"] not in targets]
         log.write("remaining", datasets=remaining, count=len(remaining))
         if removed:
+            _drop_extents(cfg, client, log, removed_ids)
             _write_index(cfg, client, log, False, removed, vocab_doc=vocab_dict)
             for identifier in (removed_ids if cfg.index_prefix else []):
                 # No platform call: the file is simply gone with its dataset.
@@ -686,7 +778,7 @@ def cmd_index(args) -> int:
     if not cfg.index_prefix:
         print("PROMOTER_INDEX_PREFIX is blank: no index is kept", file=sys.stderr)
         return 2
-    rows_ = index_mod.rows(client, cfg.s3_bucket)
+    rows_ = _index_rows(cfg, client)
     keys_ = index_mod.write(client, cfg.s3_bucket, cfg.index_prefix, rows_)
     print(json.dumps({"action": "index_written", "datasets": len(rows_), **keys_},
                      ensure_ascii=False))
@@ -743,6 +835,71 @@ def cmd_datasets(args) -> int:
     else:
         print(audit.table(rows))
     return 0
+
+
+def cmd_extents(args) -> int:
+    """Rebuild the bounding boxes of every dataset in scope from the
+    files in place (only changed files are fetched), drop the lines of
+    datasets that are gone or no longer permitted, and when anything
+    changed rewrite the index so the pages show it. This is also how
+    datasets from before the layer, or deposited with the command-line
+    tool, get a box."""
+    cfg, client = _connect(args)
+    if not cfg.extents_enabled:
+        print("PROMOTER_EXTENTS=1 and a PROMOTER_INDEX_PREFIX are needed for extents",
+              file=sys.stderr)
+        return 2
+    if not extents_mod.available():
+        print("the GDAL packages (pyogrio, rasterio) are not installed", file=sys.stderr)
+        return 2
+    try:
+        audit.valid_strand(args.strand)
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    totals = {"datasets": 0, "located": 0, "files_read": 0, "files_kept": 0, "removed": 0}
+
+    def emit(action, **detail):
+        _print_line(action, **detail)
+        if action == "extents_written":
+            totals["datasets"] += 1
+            totals["located"] += 1 if detail.get("bbox") else 0
+            totals["files_read"] += detail.get("read", 0)
+            totals["files_kept"] += detail.get("kept", 0)
+        elif action == "extents_removed":
+            totals["removed"] += 1
+
+    failed, changed, walked = 0, False, set()
+    try:
+        lines = extents_mod.read(client, cfg.s3_bucket, cfg.index_prefix)
+        for ref, rec, _labels in index_mod.read_records(client, cfg.s3_bucket, args.strand):
+            if args.dataset and ref.prefix != args.dataset:
+                continue
+            walked.add(ref.prefix)
+            if not rec:
+                _print_line("extents_skipped", prefix=ref.prefix, reason="record unreadable")
+                continue
+            done = _refresh_extent(cfg, client, lines, ref.prefix, rec, emit)
+            failed += 1 if done is None else 0
+            changed = changed or bool(done)
+        for identifier in sorted(lines):
+            in_scope = (identifier == args.dataset if args.dataset else
+                        not args.strand or identifier.startswith(args.strand + "/"))
+            if in_scope and identifier not in walked:
+                del lines[identifier]
+                emit("extents_removed", prefix=identifier, reason="no record in place")
+                changed = True
+        if changed and not args.dry_run:
+            key = extents_mod.write(client, cfg.s3_bucket, cfg.index_prefix, lines)
+            rows_ = _index_rows(cfg, client)
+            keys_ = index_mod.write(client, cfg.s3_bucket, cfg.index_prefix, rows_)
+            _print_line("index_written", datasets=len(rows_), extents=key, **keys_)
+    except Exception as e:
+        failed += 1
+        _print_line("extents_failed", prefix=None, error=str(e))
+    _print_line("extents_finished", failed=failed, changed=changed, dry_run=args.dry_run,
+                **totals)
+    return 1 if failed else 0
 
 
 def cmd_passages(args) -> int:
@@ -849,6 +1006,7 @@ def main(argv=None) -> int:
         return {"run": cmd_run, "recategorise": cmd_recategorise,
                 "audit": cmd_audit, "datasets": cmd_datasets,
                 "index": cmd_index, "passages": cmd_passages,
+                "extents": cmd_extents,
                 "remove": cmd_remove}[args.command](args)
     except ConfigError as e:
         print("config error: %s" % e, file=sys.stderr)

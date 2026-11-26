@@ -1,9 +1,14 @@
 """The bounding box of a dataset's spatial files (promoter/extents.py):
 read with GDAL from bytes in memory, always WGS84, never guessed."""
+import io
+import json
 import os
 import struct
 import tempfile
 import unittest
+from unittest import mock
+
+from tests.test_promoter import HAVE_WEB, PromoterBase, DEST, VOCAB
 
 try:
     from promoter import extents
@@ -209,6 +214,166 @@ class TestBuild(unittest.TestCase):
         line, _ = store.build(cap=10)             # far over the cap, and it does not matter
         self.assertEqual(line["bbox"], LONDON_BOX)
         self.assertEqual(store.asked, [("scan.tif", extents.RASTER_HEAD_BYTES)])
+
+
+@unittest.skipUnless(HAVE_WEB and HAVE_GDAL, "web extras or GDAL packages not installed")
+class TestPromoterExtents(PromoterBase):
+    """The layer through the promoter's commands, over moto: written
+    after a promotion and by `extents`, carried into the index, behind
+    its switch and its sensitivity list, gone with its dataset."""
+    ENV = {"PROMOTER_S3_ENDPOINT": "https://rgw.example", "PROMOTER_S3_ACCESS_KEY": "t",
+           "PROMOTER_S3_SECRET_KEY": "t", "PROMOTER_S3_BUCKET": "crsw",
+           "PROMOTER_STAGING_PREFIX": "staging/_test", "PROMOTER_LOG_PATH": "",
+           "PROMOTER_AUDIT_PREFIX": ""}
+    ON = {"PROMOTER_EXTENTS": "1"}
+    AMBER = "rs2/csac/amber/0_raw/promo"
+    KEY = "index/extents.jsonl"
+
+    def cli(self, argv, env=None):
+        from promoter import __main__ as cli
+        with mock.patch.dict(os.environ, dict(self.ENV, **(env or {}))), \
+             mock.patch("promoter.__main__.s3mod.make_client", return_value=self.s3), \
+             mock.patch("promoter.__main__.vocab.load_vocabulary",
+                        return_value=(VOCAB, "bundled")), \
+             mock.patch("builtins.print") as printed:
+            code = cli.main(argv + ["--env-file", os.devnull])
+        lines = []
+        for c in printed.call_args_list:
+            try:
+                lines.append(json.loads(c.args[0]))
+            except (ValueError, IndexError, TypeError):
+                pass
+        return code, lines
+
+    def spatial(self, **overrides):
+        return self.stage(files=(("points.geojson", geojson(KINGSTON)),
+                                 ("notes.txt", b"hello\n")), **overrides)
+
+    def lines(self):
+        body = self.s3.get_object(Bucket="crsw", Key=self.KEY)["Body"].read().decode()
+        return {x["identifier"]: x for x in map(json.loads, body.splitlines())}
+
+    def index(self):
+        body = self.s3.get_object(Bucket="crsw", Key="index/datasets.jsonl")["Body"].read()
+        return {x["identifier"]: x for x in map(json.loads, body.decode().splitlines())}
+
+    def actions(self, lines):
+        return [x.get("action") for x in lines]
+
+    def test_off_by_default(self):
+        self.spatial()
+        code, out = self.cli(["run"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.keys_under("index/extents"), [])
+        self.assertIsNone(self.index()[DEST]["bbox"])
+        self.assertFalse([a for a in self.actions(out) if a.startswith("extents")])
+        self.assertEqual(self.cli(["extents"])[0], 2)
+
+    def test_a_promotion_writes_the_box_and_the_index_carries_it(self):
+        self.spatial()
+        code, out = self.cli(["run"], env=self.ON)
+        self.assertEqual(code, 0)
+        line = self.lines()[DEST]
+        self.assertEqual(line["bbox"], KINGSTON_BOX)
+        self.assertEqual([f["member"] for f in line["files"]], ["points.geojson"])
+        written = [x for x in out if x.get("action") == "extents_written"]
+        self.assertEqual((written[0]["identifier"], written[0]["located"]), (DEST, 1))
+        self.assertEqual(self.index()[DEST]["bbox"], KINGSTON_BOX)
+        import pyarrow.parquet as pq
+        body = self.s3.get_object(Bucket="crsw", Key="index/datasets.parquet")["Body"].read()
+        table = pq.read_table(io.BytesIO(body))
+        kind = str(table.schema.field("bbox").type)
+        self.assertTrue(kind.startswith("list<") and kind.endswith("double>"), kind)
+        self.assertEqual(table.to_pylist()[0]["bbox"], KINGSTON_BOX)
+
+    def test_a_dry_run_writes_nothing(self):
+        self.spatial()
+        self.cli(["run", "--dry-run"], env=self.ON)
+        self.assertEqual(self.keys_under("index/extents"), [])
+
+    def test_a_dataset_with_no_spatial_file_is_passed_over_quietly(self):
+        self.stage()
+        code, out = self.cli(["run"], env=self.ON)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.keys_under("index/extents"), [])
+        self.assertFalse([a for a in self.actions(out) if a.startswith("extents")])
+
+    def test_amber_only_when_the_list_says_so(self):
+        self.spatial(sensitivity="amber")
+        code, out = self.cli(["run"], env=self.ON)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.keys_under("index/extents"), [])
+        self.assertIsNone(self.index()[self.AMBER]["bbox"])
+        both = dict(self.ON, PROMOTER_EXTENT_SENSITIVITIES="green, amber")
+        code, out = self.cli(["extents"], env=both)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.lines()[self.AMBER]["bbox"], KINGSTON_BOX)
+        self.assertEqual(self.index()[self.AMBER]["bbox"], KINGSTON_BOX)
+        # Taken off the list again: the line and the index's box both go.
+        code, out = self.cli(["extents"], env=self.ON)
+        removed = [x for x in out if x.get("action") == "extents_removed"]
+        self.assertEqual([x["prefix"] for x in removed], [self.AMBER])
+        self.assertEqual(self.lines(), {})
+        self.assertIsNone(self.index()[self.AMBER]["bbox"])
+
+    def test_extents_covers_what_was_there_before_and_then_rests(self):
+        self.spatial()
+        self.cli(["run"])                                    # promoted with the layer off
+        code, out = self.cli(["extents", "--dry-run"], env=self.ON)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.keys_under("index/extents"), [])
+        self.assertIn("extents_written", self.actions(out))
+        code, out = self.cli(["extents"], env=self.ON)
+        self.assertEqual(self.index()[DEST]["bbox"], KINGSTON_BOX)
+        done = out[-1]
+        self.assertEqual((done["action"], done["failed"], done["changed"], done["located"],
+                          done["files_read"]),
+                         ("extents_finished", 0, True, 1, 1))
+        # Again: nothing is fetched, nothing is written.
+        with mock.patch.object(self.s3, "put_object", wraps=self.s3.put_object) as put:
+            code, out = self.cli(["extents"], env=self.ON)
+        self.assertEqual(put.call_count, 0)
+        self.assertEqual((out[-1]["changed"], out[-1]["files_read"], out[-1]["files_kept"]),
+                         (False, 0, 1))
+        self.assertEqual(self.cli(["extents", "--dataset", DEST], env=self.ON)[0], 0)
+        self.assertEqual(self.cli(["extents", "--strand", "nope"], env=self.ON)[0], 2)
+
+    def test_the_line_goes_with_its_dataset(self):
+        self.spatial()
+        self.cli(["run"], env=self.ON)
+        self.s3.put_bucket_versioning(Bucket="crsw",
+                                      VersioningConfiguration={"Status": "Enabled"})
+        code, out = self.cli(["remove", "--dataset", DEST, "--confirm", DEST], env=self.ON)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.lines(), {})
+        self.assertIn("extents_removed", self.actions(out))
+
+    def test_a_dataset_that_cannot_be_read_keeps_its_old_line(self):
+        self.spatial()
+        self.cli(["run"], env=self.ON)
+        self.s3.put_object(Bucket="crsw", Key=DEST + "/points.geojson", Body=b"changed")
+        rec_key = DEST + "/dataset.promo.json"
+        rec = json.loads(self.s3.get_object(Bucket="crsw", Key=rec_key)["Body"].read())
+        rec["files"][0 if rec["files"][0]["path"] == "points.geojson" else 1][
+            "checksum_sha256"] = "f" * 64
+        self.s3.put_object(Bucket="crsw", Key=rec_key, Body=json.dumps(rec).encode())
+        with mock.patch("promoter.extents.fetcher", side_effect=RuntimeError("store down")):
+            code, out = self.cli(["extents"], env=self.ON)
+        self.assertEqual(code, 1)
+        self.assertIn("extents_failed", self.actions(out))
+        self.assertEqual(self.lines()[DEST]["bbox"], KINGSTON_BOX)
+
+    def test_settings(self):
+        from promoter.config import ConfigError, PromoterConfig
+        env = dict(self.ENV, PROMOTER_EXTENTS="1", PROMOTER_EXTENT_SENSITIVITIES="green,amber",
+                   PROMOTER_EXTENTS_MAX_FILE_BYTES="10")
+        cfg = PromoterConfig.from_env(env)
+        self.assertEqual((cfg.extents_enabled, cfg.extent_sensitivities,
+                          cfg.extents_max_file_bytes), (True, ("green", "amber"), 10))
+        self.assertFalse(PromoterConfig.from_env(dict(env, PROMOTER_INDEX_PREFIX="")).extents_enabled)
+        self.assertEqual(PromoterConfig.from_env(self.ENV).extent_sensitivities, ("green",))
+        with self.assertRaises(ConfigError):
+            PromoterConfig.from_env(dict(env, PROMOTER_EXTENT_SENSITIVITIES="green,red-ish"))
 
 
 @unittest.skipUnless(HAVE_PROMOTER, "web extras not installed")

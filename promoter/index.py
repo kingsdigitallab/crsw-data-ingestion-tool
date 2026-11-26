@@ -35,7 +35,7 @@ COLUMNS = (
     "identifier", "dataset_uuid", "strand", "project", "sensitivity", "state",
     "dataset", "domain", "domains", "abstract", "subject", "temporal_start",
     "temporal_end", "version", "creator", "license", "source_type", "source_detail",
-    "provider", "spatial", "spatial_note", "steward", "depositor", "depositors",
+    "provider", "spatial", "spatial_note", "bbox", "steward", "depositor", "depositors",
     "created", "modified", "files", "bytes", "extensions", "schema_version",
     "vocabulary_version",
     "derived_from", "derived_from_identifiers", "provenance", "provenance_tools",
@@ -44,6 +44,9 @@ COLUMNS = (
 LIST_COLUMNS = ("domains", "subject", "provider", "spatial", "depositors", "extensions",
                 "derived_from_identifiers", "provenance_tools")
 INT_COLUMNS = ("files", "bytes")
+# west, south, east, north in WGS84, from the extents layer
+# (promoter/extents.py); empty unless that layer is on and found one.
+FLOAT_LIST_COLUMNS = ("bbox",)
 
 
 def read_records(client, bucket: str, strand: Optional[str] = None
@@ -95,6 +98,7 @@ def row(ref: DatasetRef, rec: Dict, labels: Dict, indexed_at: str) -> Dict:
         "provider": list(rec.get("provider") or []),
         "spatial": list(rec.get("spatial") or []),
         "spatial_note": rec.get("spatial_note"),
+        "bbox": None,   # not in the record: promoter.extents.attach sets it
         "steward": rec.get("steward"),
         "depositor": labels.get("depositor"),
         "depositors": list(rec.get("depositors") or []),
@@ -159,6 +163,8 @@ def parquet_bytes(rows_: List[Dict]) -> Optional[bytes]:
             fields.append(pa.field(c, pa.list_(pa.string())))
         elif c in INT_COLUMNS:
             fields.append(pa.field(c, pa.int64()))
+        elif c in FLOAT_LIST_COLUMNS:
+            fields.append(pa.field(c, pa.list_(pa.float64())))
         else:
             fields.append(pa.field(c, pa.string()))
     schema = pa.schema(fields)

@@ -244,6 +244,10 @@ def build(identifier: str, rec: Dict, fetch: Fetch, previous: Optional[Dict],
         return None, s
     boxes = [f["bbox"] for f in lines if f.get("bbox")]
     s.bbox = union(boxes) if boxes else None
+    if not s.read and len(lines) == len(before):
+        # Nothing was fetched and nothing is new: the line is as it was,
+        # date and all, so the caller can tell there is nothing to write.
+        return previous, s
     return {"identifier": identifier, "dataset_uuid": rec.get("dataset_uuid"),
             "sensitivity": rec.get("sensitivity"), "bbox": s.bbox, "files": lines,
             "rules": RULES, "built": now or record.utc_now_iso()}, s
