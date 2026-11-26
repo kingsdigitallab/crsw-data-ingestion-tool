@@ -167,8 +167,18 @@ tr.noise label { font-size: .85rem; margin-left: .5rem; }
 tr.refused td:first-child { color: var(--muted); text-decoration: line-through; }
 table.files details.view { display: inline-block; margin-left: .5rem; vertical-align: top; }
 table.files details.view[open] { display: block; margin: .4rem 0 0; }
+table.files a.view { margin-left: .5rem; color: var(--muted); font-size: .85rem; }
 table.files details.view > summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
 table.files details.view img { display: block; max-width: 100%; height: auto; margin-top: .4rem; border: 1px solid var(--rule); }
+/* The top of a text file or a table (templates/_preview.html). The
+   zero width with a full minimum keeps a wide sample from widening the
+   page: it fills its cell and scrolls inside it. */
+.sample .scroll { width: 0; min-width: 100%; max-height: 24rem; overflow: auto; margin: .4rem 0 0; border: 1px solid var(--rule); background: var(--surface); }
+.sample pre.scroll { padding: .6rem .75rem; font-family: var(--mono); font-size: .85rem; line-height: 1.45; white-space: pre; }
+.sample table { border-collapse: collapse; font-size: .85rem; }
+.sample table th, .sample table td, table.files .sample table td { padding: .25rem .6rem; border: 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; white-space: nowrap; max-width: 24rem; overflow: hidden; text-overflow: ellipsis; }
+.sample table th { position: sticky; top: 0; background: var(--surface); font-weight: 600; }
+.sample .hint { margin: .3rem 0 0; }
 table.files .why { display: inline-block; font-size: .85rem; margin-left: .5rem; color: var(--muted); text-decoration: none; }
 tr.refused .why { color: var(--danger); }
 tr.refused .bar { visibility: hidden; }

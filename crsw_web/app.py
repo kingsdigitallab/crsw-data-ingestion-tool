@@ -40,7 +40,7 @@ from .deposits import STATUS_COMPLETE, STATUS_OPEN, Deposit, DepositStore
 from .vocabulary import VocabularyCache
 from .metadata import SOURCE_TYPES, validate_meta
 from .version import release
-from . import quota
+from . import preview, quota
 from .upload import Refused, TooLarge, stream_to_s3
 
 CONNECTIVITY_SAMPLE = 20
@@ -49,6 +49,10 @@ DOWNLOAD_CHUNK = 8 * 1024 * 1024   # one chunk in memory at a time, never the fi
 # type each is sent as. Never SVG: it can carry script.
 INLINE_IMAGE_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
                       "gif": "image/gif", "webp": "image/webp"}
+# Everything `inline=1` sends for display: those images, and a PDF, which
+# the page opens in a new tab for the browser's own viewer (the page
+# cannot hold one: nginx forbids framing).
+INLINE_TYPES = dict(INLINE_IMAGE_TYPES, pdf="application/pdf")
 log = logging.getLogger("crsw_web")
 HERE = Path(__file__).resolve().parent
 SOURCE_TYPE_HELP = {
@@ -802,6 +806,21 @@ def create_app(settings: Optional[Settings] = None,
     def load_record_or_404(cat: Catalogue, identifier: str) -> Dict:
         return load_record_text_or_404(cat, identifier)[0]
 
+    def entry_or_refuse(cat: Catalogue, identifier: str, member: str, user: User) -> Dict:
+        """The manifest entry of one file this user may download. 404
+        for a dataset or a file the store does not have, 403 with the
+        amber rule's own words. A download and a preview both start
+        here, so neither can reach a file the other would refuse."""
+        rec = load_record_or_404(cat, identifier)
+        refusal = may_download(user, rec.get("sensitivity"), rec.get("strand"), settings,
+                               rec.get("depositors") or ())
+        if refusal:
+            raise HTTPException(status_code=403, detail=refusal)
+        entry = next((f for f in rec.get("files") or [] if f.get("path") == member), None)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="no such file in this dataset")
+        return entry
+
     @app.get("/datasets/{identifier:path}/files/{member:path}")
     def download(identifier: str, member: str, request: Request, inline: str = "",
                  user: User = Depends(current_user)):
@@ -811,17 +830,10 @@ def create_app(settings: Optional[Settings] = None,
         Only members the record's manifest names are served, so this
         can never fetch an arbitrary key. A Range header is passed
         through so a large download can resume. `inline=1` on an image
-        the page can show sends it for display in place; on any other
+        or a PDF (`INLINE_TYPES`) sends it for display; on any other
         file it changes nothing."""
         cat = need_read()
-        rec = load_record_or_404(cat, identifier)
-        refusal = may_download(user, rec.get("sensitivity"), rec.get("strand"), settings,
-                               rec.get("depositors") or ())
-        if refusal:
-            raise HTTPException(status_code=403, detail=refusal)
-        entry = next((f for f in rec.get("files") or [] if f.get("path") == member), None)
-        if entry is None:
-            raise HTTPException(status_code=404, detail="no such file in this dataset")
+        entry = entry_or_refuse(cat, identifier, member, user)
         args = {"Bucket": settings.s3_bucket, "Key": cat.member_key(identifier, member)}
         wanted = request.headers.get("range")
         if wanted:
@@ -867,20 +879,61 @@ def create_app(settings: Optional[Settings] = None,
 
         log.info("download user=%s dataset=%s member=%s bytes=%s range=%s",
                  user.username, identifier, member, obj["ContentLength"], wanted or "-")
-        # The dataset page's viewer: a listed image type, asked for by
-        # the page, is sent for display. The type comes from the list,
+        # The dataset page's viewer: a listed type, asked for by the
+        # page, is sent for display. The type comes from the list,
         # never from the host's type table or the file's own bytes.
-        image_type = INLINE_IMAGE_TYPES.get(filetypes.extension(member))
-        if inline == "1" and image_type:
+        shown_as = INLINE_TYPES.get(filetypes.extension(member))
+        if inline == "1" and shown_as:
             headers["Content-Disposition"] = "inline"
             return StreamingResponse(chunks(), status_code=status, headers=headers,
-                                     media_type=image_type)
+                                     media_type=shown_as)
         # Otherwise always an attachment of unspecified type: the browser
         # saves it as named and never renders it, and the type table on
         # the host (Windows says .csv is Excel) cannot leak into the
         # response.
         return StreamingResponse(chunks(), status_code=status, headers=headers,
                                  media_type="application/octet-stream")
+
+    @app.get("/preview/{identifier:path}/files/{member:path}", response_class=HTMLResponse)
+    def preview_file(identifier: str, member: str, request: Request, fragment: str = "",
+                     user: User = Depends(current_user)):
+        """The top of one text file or table, as a page (crsw_web/preview.py
+        says which files and how much). The same checks as a download.
+        Only the first `preview.PREVIEW_BYTES` are asked of the store,
+        whatever the file's size, and what comes back is shown as
+        escaped text, never sent as the file's own type. `fragment=1`
+        is the dataset page's script asking for the sample alone."""
+        cat = need_read()
+        entry = entry_or_refuse(cat, identifier, member, user)
+        if preview.kind(member) is None:
+            raise HTTPException(status_code=404, detail="no preview for this kind of file")
+        size = int(entry.get("bytes") or 0)
+        data = b""
+        if size:
+            try:
+                obj = read_client.get_object(
+                    Bucket=settings.s3_bucket, Key=cat.member_key(identifier, member),
+                    Range="bytes=0-%d" % (preview.PREVIEW_BYTES - 1))
+                try:
+                    data = obj["Body"].read(preview.PREVIEW_BYTES)
+                finally:
+                    obj["Body"].close()
+            except ClientError as exc:
+                code = exc.response.get("Error", {}).get("Code", "")
+                if code in ("NoSuchKey", "404", "NotFound"):
+                    raise HTTPException(status_code=404,
+                                        detail="the record names this file but the store "
+                                               "has no object for it")
+                if code != "InvalidRange":      # an object with nothing in it
+                    raise storage_error(exc)
+            except Exception as exc:
+                raise storage_error(exc)
+        log.info("preview user=%s dataset=%s member=%s bytes=%s",
+                 user.username, identifier, member, len(data))
+        return templates.TemplateResponse(
+            request, "_preview.html" if fragment == "1" else "preview.html",
+            {"user": user, "identifier": identifier, "member": member,
+             "p": preview.sample(member, data, size > len(data))})
 
     @app.get("/datasets/{identifier:path}/record")
     def dataset_record(identifier: str, user: User = Depends(current_user)):
@@ -906,6 +959,13 @@ def create_app(settings: Optional[Settings] = None,
             "images": {f.get("path") for f in files
                        if isinstance(f.get("path"), str)
                        and filetypes.extension(f["path"]) in INLINE_IMAGE_TYPES},
+            # PDFs, which open in a new tab.
+            "pdfs": {f.get("path") for f in files
+                     if isinstance(f.get("path"), str)
+                     and filetypes.extension(f["path"]) == "pdf"},
+            # Text files and tables whose first lines it can show.
+            "previews": {f.get("path") for f in files
+                         if isinstance(f.get("path"), str) and preview.kind(f["path"])},
             # Each subject as its label, slug and scope note, linked to the filter.
             "subjects": [{"slug": s, "label": labels.get(s), "scope": scopes.get(s)}
                          for s in (rec.get("subject") or [])],
