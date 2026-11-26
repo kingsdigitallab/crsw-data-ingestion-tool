@@ -711,7 +711,9 @@ class TestImageViewer(CatalogueBase):
         self.assertIn('files/pages/p%201.PNG?inline=1"', page)
         self.assertNotIn("drawing.svg?inline=1", page)
         self.assertNotIn("list.csv?inline=1", page)
-        self.assertNotIn("<script", page)
+        # The one script is the text preview's (list.csv); images need none.
+        self.assertEqual(page.count("<script"), 1)
+        self.assertIn('<script src="/static/dataset.js" defer></script>', page)
         self.assertNotIn('<details class="view">', self.app().get("/datasets/" + GREEN).text)
 
 

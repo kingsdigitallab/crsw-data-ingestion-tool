@@ -1,8 +1,11 @@
 """The top of a file as text or as a table (crsw_web/preview.py): pure
 functions over the first bytes, no store and no browser."""
 import unittest
+from unittest import mock
 
+from crsw_deposit import record
 from crsw_web import preview
+from tests.test_web_catalogue import HAVE_WEB, CatalogueBase, META, AMBER
 
 
 class TestKind(unittest.TestCase):
@@ -108,6 +111,123 @@ class TestTable(unittest.TestCase):
         got = preview.sample("a.csv", b"a,b\n1,2\n3,", True)
         self.assertEqual(got["rows"], [["1", "2"]])
         self.assertTrue(got["more"])
+
+
+@unittest.skipUnless(HAVE_WEB, "web extras not installed")
+class TestPreviewRoute(CatalogueBase):
+    """The top of a file through the service: the download's own checks,
+    64 KB asked of the store at most, and everything escaped."""
+    DOCS = "rs2/csac/green/0_raw/papers"
+    FILES = {
+        "events.csv": b"id,place\n1,Lagos\n2,<b>Accra</b>\n",
+        "notes/read me.md": b"# Notes\n<script>alert(1)</script>\n",
+        "big.csv": b"n,v\n" + b"".join(b"%d,x\n" % i for i in range(40000)),
+        "empty.txt": b"",
+        "scan.png": b"\x89PNG\r\n",
+        "wrong.txt": b"\x00\x01\x02",
+    }
+
+    def seed(self):
+        self.put_record(self.DOCS, dict(META, dataset="papers"),
+                        [record.manifest_entry(p, "a" * 64, len(b))
+                         for p, b in self.FILES.items()],
+                        "k1234567", "77777777-7777-4777-8777-777777777777")
+        for path, body in self.FILES.items():
+            self.s3.put_object(Bucket="crsw", Key=self.DOCS + "/" + path, Body=body)
+        super().seed()
+
+    def url(self, member, dataset=None):
+        return "/preview/%s/files/%s" % (dataset or self.DOCS, member)
+
+    def test_a_table_as_a_page(self):
+        r = self.app().get(self.url("events.csv"))
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.headers["content-type"].startswith("text/html"))
+        self.assertIn("<th>id</th><th>place</th>", r.text)
+        self.assertIn("<td>1</td><td>Lagos</td>", r.text)
+        self.assertIn("The whole file: 2 rows.", r.text)
+        self.assertIn('<a href="/datasets/%s">Back to the dataset</a>' % self.DOCS, r.text)
+        self.assertIn('href="/datasets/%s/files/events.csv" download' % self.DOCS, r.text)
+
+    def test_what_the_file_holds_is_escaped(self):
+        c = self.app()
+        self.assertIn("&lt;b&gt;Accra&lt;/b&gt;", c.get(self.url("events.csv")).text)
+        text = c.get(self.url("notes/read me.md")).text
+        self.assertIn("# Notes\n&lt;script&gt;alert(1)&lt;/script&gt;</pre>", text)
+        self.assertNotIn("<script", text)
+        self.assertIn("The whole file.", text)
+
+    def test_the_fragment_is_the_sample_alone(self):
+        r = self.app().get(self.url("events.csv"), params={"fragment": "1"})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.text.lstrip().startswith('<div class="sample">'))
+        self.assertNotIn("<html", r.text)
+        self.assertNotIn("Back to the dataset", r.text)
+        self.assertIn("<td>1</td><td>Lagos</td>", r.text)
+
+    def test_only_the_top_of_a_large_file_is_asked_for(self):
+        self.assertGreater(len(self.FILES["big.csv"]), 3 * preview.PREVIEW_BYTES)
+        c = self.app()
+        with mock.patch.object(self.s3, "get_object", wraps=self.s3.get_object) as spy:
+            r = c.get(self.url("big.csv"))
+        ranges = [k.kwargs.get("Range") for k in spy.call_args_list
+                  if k.kwargs.get("Key", "").endswith("/big.csv")]
+        self.assertEqual(ranges, ["bytes=0-%d" % (preview.PREVIEW_BYTES - 1)])
+        self.assertIn("<td>49</td><td>x</td>", r.text)
+        self.assertNotIn("<td>50</td>", r.text)
+        self.assertIn("The first 50 rows. Download the file for the rest.", r.text)
+
+    def test_an_empty_file_is_never_fetched(self):
+        c = self.app()
+        with mock.patch.object(self.s3, "get_object", wraps=self.s3.get_object) as spy:
+            r = c.get(self.url("empty.txt"))
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("This file is empty.", r.text)
+        self.assertFalse([k for k in spy.call_args_list
+                          if k.kwargs.get("Key", "").endswith("/empty.txt")])
+
+    def test_a_text_name_on_a_binary_file(self):
+        r = self.app().get(self.url("wrong.txt"))
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("does not look like text", r.text)
+
+    def test_the_checks_are_the_downloads(self):
+        c = self.app()
+        self.assertEqual(c.get(self.url("t1.txt", AMBER)).status_code, 403)
+        self.assertEqual(c.get(self.url("nope.csv")).status_code, 404)
+        self.assertEqual(c.get(self.url("a.csv", "rs2/csac/green/0_raw/nothing")).status_code, 404)
+        r = c.get(self.url("scan.png"))
+        self.assertEqual((r.status_code, r.json()["detail"]),
+                         (404, "no preview for this kind of file"))
+        # Named by the record, gone from the store.
+        self.s3.delete_object(Bucket="crsw", Key=self.DOCS + "/events.csv")
+        self.assertEqual(c.get(self.url("events.csv")).status_code, 404)
+
+    def test_no_read_role_no_preview(self):
+        from fastapi.testclient import TestClient
+        from crsw_web.app import create_app
+        from crsw_web.config import Settings
+        from tests.test_web_catalogue import SETTINGS, VOCAB
+        c = TestClient(create_app(Settings(**SETTINGS), s3_client=self.s3, vocab_dict=VOCAB))
+        self.assertEqual(c.get(self.url("events.csv")).status_code,
+                         c.get("/datasets/%s/files/events.csv" % self.DOCS).status_code)
+
+    def test_the_dataset_page_offers_view_on_text_and_tables(self):
+        c = self.app()
+        page = c.get("/datasets/" + self.DOCS).text
+        self.assertEqual(page.count("<details class=\"view\" data-preview="), 5)
+        self.assertIn('data-preview="/preview/%s/files/notes/read%%20me.md?fragment=1"'
+                      % self.DOCS, page)
+        self.assertIn('<a href="/preview/%s/files/events.csv">Open the preview</a>'
+                      % self.DOCS, page)
+        self.assertNotIn("files/scan.png?fragment", page)
+        self.assertEqual(page.count("<script"), 1)
+        self.assertIn('<script src="/static/dataset.js" defer></script>', page)
+        self.assertEqual(c.get("/static/dataset.js").status_code, 200)
+        # Where the files may not be downloaded there is nothing to open.
+        locked = c.get("/datasets/" + AMBER).text
+        self.assertNotIn("data-preview", locked)
+        self.assertNotIn("<script", locked)
 
 
 if __name__ == "__main__":

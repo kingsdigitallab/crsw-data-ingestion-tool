@@ -67,7 +67,9 @@
       <tr>
         <td>{% if not refusal %}<a href="/datasets/{{ identifier }}/files/{{ f.path }}" download><code>{{ f.path }}</code></a>{% else %}<code>{{ f.path }}</code>{% endif %}{% if f.path in archives %} <span class="why">archive: contents not checked</span>{% endif %}{% if not refusal and f.path in images %}
           {# Closed, the image is not fetched: it is lazy and not on the page until opened. #}
-          <details class="view"><summary>View</summary><img loading="lazy" src="/datasets/{{ identifier }}/files/{{ f.path|urlencode }}?inline=1" alt="{{ f.path }}"></details>{% endif %}</td>
+          <details class="view"><summary>View</summary><img loading="lazy" src="/datasets/{{ identifier }}/files/{{ f.path|urlencode }}?inline=1" alt="{{ f.path }}"></details>{% endif %}{% if not refusal and f.path in previews %}
+          {# Opened, static/dataset.js puts the top of the file in place of this link. #}
+          <details class="view" data-preview="/preview/{{ identifier }}/files/{{ f.path|urlencode }}?fragment=1"><summary>View</summary><div class="preview"><a href="/preview/{{ identifier }}/files/{{ f.path|urlencode }}">Open the preview</a></div></details>{% endif %}</td>
         <td class="num">{{ sizes[f.path] }}</td>
         <td><code class="sha">{{ f.checksum_sha256[:16] }}…</code></td>
       </tr>
@@ -78,5 +80,6 @@
     <p><a href="/datasets/{{ identifier }}/record">Dataset record (JSON)</a> · <a href="/datasets">Back to Find data</a></p>
   </article>
 </main>
-</body>
+{% if previews and not refusal %}<script src="/static/dataset.js" defer></script>
+{% endif %}</body>
 </html>

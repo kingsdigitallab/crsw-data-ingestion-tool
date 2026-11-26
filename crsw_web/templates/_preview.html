@@ -1,0 +1,18 @@
+{#- The top of one file, as crsw_web.preview.sample gives it in `p`. Sent
+    alone to the dataset page's script and inside preview.html without
+    it. Everything from the file is escaped here. -#}
+<div class="sample">
+{% if p.kind == "table" %}
+  <div class="scroll"><table>
+    <thead><tr>{% for h in p.header %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for row in p.rows %}<tr>{% for c in row %}<td>{{ c }}</td>{% endfor %}</tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <p class="hint">{% if p.more %}The first {{ p.rows|length }} row{% if p.rows|length != 1 %}s{% endif %}. Download the file for the rest.{% else %}The whole file: {{ p.rows|length }} row{% if p.rows|length != 1 %}s{% endif %}.{% endif %}{% if p.columns > p.columns_shown %} Showing the first {{ p.columns_shown }} of {{ p.columns }} columns.{% endif %}</p>
+{% elif p.kind == "text" %}
+  <pre class="scroll">{{ p.text }}</pre>
+  <p class="hint">{% if p.more %}The first {{ p.lines }} line{% if p.lines != 1 %}s{% endif %}. Download the file for the rest.{% else %}The whole file.{% endif %}</p>
+{% else %}
+  <p class="hint">{{ p.why }}</p>
+{% endif %}
+</div>

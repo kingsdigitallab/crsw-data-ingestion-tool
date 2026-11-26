@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ member }} · CRSW data deposit</title>
+<link rel="stylesheet" href="/static/deposit.css">
+</head>
+<body>
+<header class="masthead">
+  <div class="masthead-inner">
+    <a class="wordmark" href="/">CRSW data deposit</a>
+    <nav class="nav"><a href="/datasets">Find data</a> {% if search_enabled %}<a href="/search">Search by meaning or content</a> {% endif %}<a href="/">Deposit</a></nav>
+    {% set who_verb = "Signed in as" %}{% include "_who.html" %}
+  </div>
+</header>
+
+<main class="page single">
+  <article class="summary dataset">
+    {# The dataset page shows this in place; this page is where its link
+       leads when the browser runs no script. #}
+    <h1>{{ member }}</h1>
+    <p class="lede"><code>{{ identifier }}</code></p>
+    {% include "_preview.html" %}
+    <p><a href="/datasets/{{ identifier }}">Back to the dataset</a> · <a href="/datasets/{{ identifier }}/files/{{ member|urlencode }}" download>Download this file</a></p>
+  </article>
+</main>
+</body>
+</html>
