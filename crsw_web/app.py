@@ -31,7 +31,8 @@ from crsw_deposit import (authority, deposit_logic, filetypes, keys,
 from . import s3
 from .access import may_download
 from .auth import User, make_authenticator, peer_address
-from .catalogue import PER_CHOICES, PER_DEFAULT, Catalogue, counted, group_projects, page_of
+from .catalogue import (PER_CHOICES, PER_DEFAULT, Catalogue, counted, extent_words,
+                        group_projects, page_of)
 from .llm import Platform, PlatformError
 from .passages import (open_index, split_sentences, mark_closest, word_pattern,
                        question_stems)
@@ -959,6 +960,8 @@ def create_app(settings: Optional[Settings] = None,
             "images": {f.get("path") for f in files
                        if isinstance(f.get("path"), str)
                        and filetypes.extension(f["path"]) in INLINE_IMAGE_TYPES},
+            # Where the spatial files are, when the promoter has worked it out.
+            "extent": extent_words((cat.get(identifier) or {}).get("bbox")),
             # PDFs, which open in a new tab.
             "pdfs": {f.get("path") for f in files
                      if isinstance(f.get("path"), str)

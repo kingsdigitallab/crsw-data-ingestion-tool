@@ -717,6 +717,32 @@ class TestImageViewer(CatalogueBase):
         self.assertNotIn('<details class="view">', self.app().get("/datasets/" + GREEN).text)
 
 
+class TestExtent(CatalogueBase):
+    """The dataset page says where the spatial files are when the index
+    row carries the promoter's bounding box, and nothing when it does not."""
+    def test_the_words(self):
+        from crsw_web.catalogue import extent_words
+        self.assertEqual(extent_words([-76.8, 17.97, -76.75, 18.02]),
+                         "17.97°N to 18.02°N, 76.8°W to 76.75°W")
+        self.assertEqual(extent_words([-10, -33.5, 20.1234, 0]),
+                         "33.5°S to 0°N, 10°W to 20.1234°E")
+        for nothing in (None, [], [1, 2, 3], ["a", 1, 2, 3], "1,2,3,4", [True, 1, 2, 3]):
+            self.assertIsNone(extent_words(nothing))
+
+    def test_the_page_shows_it_only_when_the_index_has_a_box(self):
+        self.assertNotIn("<dt>Extent</dt>", self.app().get("/datasets/" + GREEN).text)
+        rows = index_mod.rows(self.s3, "crsw")
+        for r in rows:
+            if r["identifier"] == GREEN:
+                r["bbox"] = [-76.8, 17.97, -76.75, 18.02]
+        index_mod.write(self.s3, "crsw", "index", rows)
+        c = self.app()
+        self.assertIn("<dt>Extent</dt><dd>17.97°N to 18.02°N, 76.8°W to 76.75°W "
+                      "(worked out from the files)</dd>", c.get("/datasets/" + GREEN).text)
+        self.assertNotIn("<dt>Extent</dt>", c.get("/datasets/" + AMBER).text)
+        self.assertNotIn("bbox", c.get("/datasets.json").json()["datasets"][0])
+
+
 class TestDownload(CatalogueBase):
     """Streamed through the service, resumable, only what the record
     names, only what the amber rule allows."""

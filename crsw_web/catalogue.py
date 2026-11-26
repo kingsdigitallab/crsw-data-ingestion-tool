@@ -77,6 +77,24 @@ def fold_datasets(rows: Sequence[Dict]) -> List[Dict]:
     return list(by_name.values())
 
 
+def extent_words(bbox) -> Optional[str]:
+    """An index row's `bbox` (west, south, east, north in WGS84, from
+    the promoter's extents layer) as the dataset page says it:
+    "17.97°N to 18.02°N, 76.8°W to 76.75°W". None when there is no box
+    or it is not four numbers."""
+    if not isinstance(bbox, (list, tuple)) or len(bbox) != 4 or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) for v in bbox):
+        return None
+
+    def degrees(value, positive, negative):
+        number = ("%.4f" % abs(value)).rstrip("0").rstrip(".")
+        return "%s°%s" % (number, positive if value >= 0 else negative)
+
+    west, south, east, north = bbox
+    return "%s to %s, %s to %s" % (degrees(south, "N", "S"), degrees(north, "N", "S"),
+                                   degrees(west, "E", "W"), degrees(east, "E", "W"))
+
+
 def counted(datasets: Sequence[Dict]) -> str:
     """How many datasets a folded list holds, in words: "2 datasets",
     "1 dataset in 2 states", or "2 datasets, 3 records" when names and
