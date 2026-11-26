@@ -167,6 +167,7 @@ tr.noise label { font-size: .85rem; margin-left: .5rem; }
 tr.refused td:first-child { color: var(--muted); text-decoration: line-through; }
 table.files details.view { display: inline-block; margin-left: .5rem; vertical-align: top; }
 table.files details.view[open] { display: block; margin: .4rem 0 0; }
+table.files a.view { margin-left: .5rem; color: var(--muted); font-size: .85rem; }
 table.files details.view > summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
 table.files details.view img { display: block; max-width: 100%; height: auto; margin-top: .4rem; border: 1px solid var(--rule); }
 /* The top of a text file or a table (templates/_preview.html). The

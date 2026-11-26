@@ -49,6 +49,10 @@ DOWNLOAD_CHUNK = 8 * 1024 * 1024   # one chunk in memory at a time, never the fi
 # type each is sent as. Never SVG: it can carry script.
 INLINE_IMAGE_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
                       "gif": "image/gif", "webp": "image/webp"}
+# Everything `inline=1` sends for display: those images, and a PDF, which
+# the page opens in a new tab for the browser's own viewer (the page
+# cannot hold one: nginx forbids framing).
+INLINE_TYPES = dict(INLINE_IMAGE_TYPES, pdf="application/pdf")
 log = logging.getLogger("crsw_web")
 HERE = Path(__file__).resolve().parent
 SOURCE_TYPE_HELP = {
@@ -826,7 +830,7 @@ def create_app(settings: Optional[Settings] = None,
         Only members the record's manifest names are served, so this
         can never fetch an arbitrary key. A Range header is passed
         through so a large download can resume. `inline=1` on an image
-        the page can show sends it for display in place; on any other
+        or a PDF (`INLINE_TYPES`) sends it for display; on any other
         file it changes nothing."""
         cat = need_read()
         entry = entry_or_refuse(cat, identifier, member, user)
@@ -875,14 +879,14 @@ def create_app(settings: Optional[Settings] = None,
 
         log.info("download user=%s dataset=%s member=%s bytes=%s range=%s",
                  user.username, identifier, member, obj["ContentLength"], wanted or "-")
-        # The dataset page's viewer: a listed image type, asked for by
-        # the page, is sent for display. The type comes from the list,
+        # The dataset page's viewer: a listed type, asked for by the
+        # page, is sent for display. The type comes from the list,
         # never from the host's type table or the file's own bytes.
-        image_type = INLINE_IMAGE_TYPES.get(filetypes.extension(member))
-        if inline == "1" and image_type:
+        shown_as = INLINE_TYPES.get(filetypes.extension(member))
+        if inline == "1" and shown_as:
             headers["Content-Disposition"] = "inline"
             return StreamingResponse(chunks(), status_code=status, headers=headers,
-                                     media_type=image_type)
+                                     media_type=shown_as)
         # Otherwise always an attachment of unspecified type: the browser
         # saves it as named and never renders it, and the type table on
         # the host (Windows says .csv is Excel) cannot leak into the
@@ -955,6 +959,10 @@ def create_app(settings: Optional[Settings] = None,
             "images": {f.get("path") for f in files
                        if isinstance(f.get("path"), str)
                        and filetypes.extension(f["path"]) in INLINE_IMAGE_TYPES},
+            # PDFs, which open in a new tab.
+            "pdfs": {f.get("path") for f in files
+                     if isinstance(f.get("path"), str)
+                     and filetypes.extension(f["path"]) == "pdf"},
             # Text files and tables whose first lines it can show.
             "previews": {f.get("path") for f in files
                          if isinstance(f.get("path"), str) and preview.kind(f["path"])},

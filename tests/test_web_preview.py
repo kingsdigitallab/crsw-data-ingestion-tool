@@ -230,5 +230,46 @@ class TestPreviewRoute(CatalogueBase):
         self.assertNotIn("<script", locked)
 
 
+@unittest.skipUnless(HAVE_WEB, "web extras not installed")
+class TestPdfView(CatalogueBase):
+    """A PDF is sent for display when the page asks, for the browser's
+    own viewer in a new tab; the access rule is the download's."""
+    PAPERS = "rs2/csac/green/0_raw/reports"
+
+    def seed(self):
+        self.put_record(self.PAPERS, dict(META, dataset="reports"),
+                        [record.manifest_entry("annual report.PDF", "a" * 64, 20),
+                         record.manifest_entry("drawing.svg", "b" * 64, 5)],
+                        "k1234567", "88888888-8888-4888-8888-888888888888")
+        super().seed()
+
+    def url(self, member):
+        return "/datasets/%s/files/%s" % (self.PAPERS, member)
+
+    def test_inline_sends_it_as_a_pdf_and_a_range_still_works(self):
+        c = self.app()
+        r = c.get(self.url("annual report.PDF"), params={"inline": "1"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers["content-type"], "application/pdf")
+        self.assertEqual(r.headers["content-disposition"], "inline")
+        r = c.get(self.url("annual report.PDF"), params={"inline": "1"},
+                  headers={"Range": "bytes=0-3"})
+        self.assertEqual((r.status_code, r.content), (206, b"xxxx"))
+
+    def test_without_the_asking_it_is_an_attachment(self):
+        c = self.app()
+        for member, params in (("annual report.PDF", {}), ("drawing.svg", {"inline": "1"})):
+            r = c.get(self.url(member), params=params)
+            self.assertEqual(r.headers["content-type"], "application/octet-stream")
+            self.assertTrue(r.headers["content-disposition"].startswith("attachment"))
+
+    def test_the_page_links_view_to_a_new_tab(self):
+        page = self.app().get("/datasets/" + self.PAPERS).text
+        self.assertIn('<a class="view" href="/datasets/%s/files/annual%%20report.PDF?inline=1" '
+                      'target="_blank" rel="noopener">View</a>' % self.PAPERS, page)
+        self.assertEqual(page.count('class="view"'), 1)
+        self.assertNotIn("<script", page)
+
+
 if __name__ == "__main__":
     unittest.main()
