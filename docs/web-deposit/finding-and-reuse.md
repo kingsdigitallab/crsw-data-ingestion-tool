@@ -542,3 +542,55 @@ allowed sensitivities only) and shows dataset, file with a download link,
 page and the passage. Switch: `CRSW_PASSAGES` (off by default; needs the read
 role and the platform). Answering (section 5 C) follows: the model writes a
 short answer from the top passages with citations to file and page.
+
+## 8. Where a dataset is: bounding boxes
+
+Added 26 November 2026. A dataset that holds spatial files gets one
+bounding box, in latitude and longitude (WGS84), shown on its page as
+"Extent". The place codes on the record (`spatial`) still do the
+finding; the box says more exactly where the files are.
+
+**Worked out, not typed.** The promoter reads the box from the files
+themselves with GDAL (`promoter/extents.py`): shapefiles (with their
+`.shx`, `.dbf` and `.prj`), GeoPackage, GeoJSON, KML, GML, GPX,
+FlatGeobuf, and GeoTIFF. Whatever coordinate system a file is in, the
+box is converted to WGS84 and rounded to four decimal places (about 11
+metres). The dataset's box is the smallest that holds the boxes of all
+its files.
+
+**Never guessed.** A file that does not say what coordinate system it is
+in is skipped ("no coordinate system"). So is one with nothing in it
+("no features"), one GDAL cannot read ("not readable"), a vector file
+over the size cap ("too large"), and one whose box does not land on the
+Earth, which means its coordinate system is mislabelled. Archives are
+not opened. Each file's result or reason is kept on the dataset's line.
+
+**A derived layer, beside the index.** One object,
+`index/extents.jsonl`, one line per dataset. It is not part of the
+dataset record: no schema change, no record is rewritten, and the layer
+can be rebuilt or deleted at any time. The index carries the box as a
+`bbox` column (west, south, east, north) so anything that reads the
+index can use it.
+
+**Only in the promoter.** The command-line tool is standard-library only
+and the web form never holds a file, so neither can do this. The
+promoter does it after a promotion, for the datasets it promoted, and
+`python -m promoter extents` does it for everything in place, which is
+how datasets from before the layer, and ones deposited with the
+command-line tool, get a box. A file whose checksum has not changed is
+not read again. A GeoTIFF is read from its first megabyte.
+
+**The switches.** `PROMOTER_EXTENTS` (off by default);
+`PROMOTER_EXTENT_SENSITIVITIES` (green by default);
+`PROMOTER_EXTENTS_MAX_FILE_BYTES` (200 MB). The sensitivity list is
+there because a dataset's description is listed for every member, and a
+tight box around sensitive sites says where they are. A dataset taken
+off the list loses its box at the next `promoter extents`.
+
+**The cost.** Two Python packages, `pyogrio` and `rasterio`, each with
+its own copy of GDAL, and one system library (`libexpat1`) in the
+image: about 230 MB more. The web service never imports them.
+
+**Not done.** No map, no search by area, no box for the attribute-only
+or archive-wrapped cases. Nothing about a person is stored or logged,
+so the privacy notice is unchanged.

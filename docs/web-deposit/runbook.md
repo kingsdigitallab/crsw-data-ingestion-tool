@@ -365,6 +365,7 @@ $P datasets --strand rs2 --json --env-file /dev/null
 $P index --env-file /dev/null                          # rebuild the index by hand (see below)
 $P index --embed --env-file /dev/null                  # ... and the embeddings behind meaning-based search
 $P passages [--dataset ID | --strand rsN] --env-file /dev/null   # passages of every text-bearing file (PROMOTER_PASSAGES=1)
+$P extents [--dataset ID | --strand rsN] [--dry-run] --env-file /dev/null   # bounding boxes of spatial datasets, and the index that shows them (PROMOTER_EXTENTS=1)
 ```
 
 **The index.** After any real run that promoted or rewrote a record, the
