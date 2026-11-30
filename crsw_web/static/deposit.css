@@ -251,4 +251,6 @@ code.sha { color: var(--muted); }
 .place-results { margin: .25rem 0 0; border: 1px solid var(--rule); background: var(--surface); max-height: 14rem; padding: 0 .5rem; }
 .place-results li:first-child { border-top: 0; }
 .place-results li.active button { background: var(--page); }
+.strand-status { margin: 0 0 .8rem; padding: .35rem .6rem; border-left: 3px solid var(--rule); background: var(--surface); }
+.strand-status[hidden] { display: none; }
 .place-results small { display: inline; margin: 0 0 0 .5rem; }

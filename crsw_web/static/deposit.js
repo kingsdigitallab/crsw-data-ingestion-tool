@@ -506,32 +506,115 @@
     var text = $("destination-text"), notes = $("destination-notes"),
         existing = $("destination-existing"), confirmBox = $("confirm-existing"),
         restricted = $("restricted"), restrictedNote = $("restricted-note"),
-        projects = $("project-options"), datasets = $("dataset-options");
+        strandStatus = $("strand-status");
     var timer = null, seq = 0, rows = [], rowsStrand = "";
 
-    function option(list, values) {
-      list.textContent = "";
-      values.forEach(function (v) { var o = document.createElement("option"); o.value = v; list.appendChild(o); });
+    // Names already in use, each once, with a word on what it holds.
+    function named(items, key, detail) {
+      var by = {}, out = [];
+      items.forEach(function (r) {
+        if (!r[key]) return;
+        if (!by[r[key]]) { by[r[key]] = { name: r[key], rows: [] }; out.push(by[r[key]]); }
+        by[r[key]].rows.push(r);
+      });
+      out.forEach(function (n) { n.detail = detail(n.rows); });
+      return out.sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
     }
-    function distinct(items, key) {
-      var seen = {}, out = [];
-      items.forEach(function (r) { if (r[key] && !seen[r[key]]) { seen[r[key]] = true; out.push(r[key]); } });
-      return out.sort();
+    function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
+    function projectNames() {
+      return named(rows, "project", function (rs) {
+        return plural(named(rs, "dataset", function () { return ""; }).length, "dataset");
+      });
     }
-    // The strand's datasets, once per strand, feed both pickers.
-    function loadRows(strand) {
-      if (!strand || strand === rowsStrand) { pickers(); return; }
-      rowsStrand = strand;
-      fetch("/datasets.json?limit=500&strand=" + encodeURIComponent(strand), { credentials: "same-origin" })
-        .then(function (r) { return r.ok ? r.json() : { datasets: [] }; })
-        .then(function (body) { rows = body.datasets || []; pickers(); })
-        .catch(function () { rows = []; pickers(); });
-    }
-    function pickers() {
+    function datasetNames() {
       var project = slug(val("project"));
-      option(projects, distinct(rows, "project"));
-      option(datasets, distinct(rows.filter(function (r) { return !project || r.project === project; }), "dataset"));
+      return named(rows.filter(function (r) { return !project || r.project === project; }), "dataset", function (rs) {
+        return rs.map(function (r) { return (project ? "" : r.project + " · ") + r.sensitivity + " " + r.state; }).join(", ");
+      });
     }
+    function status(textContent) {
+      if (!strandStatus) return;
+      strandStatus.textContent = textContent;
+      strandStatus.hidden = !textContent;
+    }
+    // The strand's datasets, once per strand, feed both pickers. The
+    // line under the strand says the list is loading, what it holds, or
+    // that it could not be read (which is not the same as empty).
+    function loadRows(strand) {
+      if (!strand || strand === rowsStrand) return;
+      rowsStrand = strand; rows = [];
+      var name = strand.toUpperCase();
+      status("Loading projects in " + name + "\u2026");
+      fetch("/datasets.json?limit=500&strand=" + encodeURIComponent(strand), { credentials: "same-origin" })
+        .then(function (r) { if (!r.ok) throw new Error("not read"); return r.json(); })
+        .then(function (body) {
+          if (strand !== rowsStrand) return;
+          rows = body.datasets || [];
+          var p = projectNames().length, d = named(rows, "identifier", function () { return ""; }).length;
+          status(rows.length ? plural(p, "project") + ", " + plural(d, "dataset") + " in " + name +
+                               ". Click in Project or Dataset to pick one, or type a new name."
+                             : "None yet in " + name + ": type the names for a new project and dataset.");
+        })
+        .catch(function () {
+          if (strand !== rowsStrand) return;
+          rows = []; rowsStrand = "";       // so choosing the strand again tries again
+          status("Could not load the projects in " + name + ". You can still type the names; the note under Dataset will say whether it exists.");
+        });
+    }
+    // A visible list under a name box: the names in use, narrowed as the
+    // researcher types. Picking one fills the box; a new name is typed.
+    function namePicker(input, list, names) {
+      if (!input || !list) return;
+      var shown = [], active = -1, picking = false;
+      function close() { list.hidden = true; list.textContent = ""; shown = []; active = -1; }
+      function render() {
+        if (picking) return;
+        var q = slug(input.value);
+        var starts = [], contains = [];
+        names().forEach(function (n) {
+          var at = n.name.indexOf(q);
+          if (!q || at === 0) starts.push(n); else if (at > 0) contains.push(n);
+        });
+        shown = starts.concat(contains); active = -1;
+        if (!shown.length || (shown.length === 1 && shown[0].name === q)) { close(); return; }
+        list.textContent = "";
+        shown.forEach(function (n, i) {
+          var item = document.createElement("li");
+          var b = document.createElement("button"); b.type = "button";
+          var name = document.createElement("strong"); name.textContent = n.name;
+          var detail = document.createElement("small"); detail.textContent = n.detail;
+          b.appendChild(name); b.appendChild(detail);
+          b.addEventListener("mousedown", function (ev) { ev.preventDefault(); });   // keep focus in the box
+          b.addEventListener("click", function () { pick(i); });
+          item.appendChild(b); list.appendChild(item);
+        });
+        list.hidden = false;
+      }
+      function highlight() {
+        Array.prototype.forEach.call(list.querySelectorAll("li"), function (item, i) { item.classList.toggle("active", i === active); });
+      }
+      function pick(i) {
+        if (i < 0 || i >= shown.length) return;
+        input.value = shown[i].name;
+        close();
+        picking = true;
+        input.dispatchEvent(new Event("input", { bubbles: true }));   // the slip and the lookup follow
+        picking = false;
+      }
+      input.addEventListener("input", render);
+      input.addEventListener("focus", render);
+      input.addEventListener("click", render);
+      input.addEventListener("blur", function () { setTimeout(close, 150); });
+      input.addEventListener("keydown", function (ev) {
+        if (list.hidden) return;
+        if (ev.key === "ArrowDown") { ev.preventDefault(); active = Math.min(active + 1, shown.length - 1); highlight(); }
+        else if (ev.key === "ArrowUp") { ev.preventDefault(); active = Math.max(active - 1, 0); highlight(); }
+        else if (ev.key === "Enter" && active >= 0) { ev.preventDefault(); pick(active); }
+        else if (ev.key === "Escape") { close(); }
+      });
+    }
+    namePicker($("project"), $("project-results"), projectNames);
+    namePicker($("dataset"), $("dataset-results"), datasetNames);
     function li(textContent, code) {
       var el = document.createElement("li");
       el.appendChild(document.createTextNode(textContent));
