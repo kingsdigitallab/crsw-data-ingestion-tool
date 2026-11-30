@@ -13,6 +13,7 @@ datasets by how close their vector is to the question's, after the
 question has been turned into ordinary filters (finding-and-reuse.md
 §5). Every step of `ask` degrades on its own: no vectors, or the
 platform down, and the answer is the ordinary search with a notice."""
+import datetime
 import io
 import json
 import logging
@@ -40,6 +41,28 @@ SEARCH_FIELDS = ("identifier", "dataset", "project", "abstract", "creator",
 RERANK_TOP = 20          # how many candidates the reranker reads
 PER_CHOICES = (10, 25, 50)   # projects a page on the find page
 PER_DEFAULT = 10
+
+
+def _last_sunday(year: int, month: int) -> datetime.datetime:
+    """01:00 UTC on the last Sunday of the month: when UK clocks change."""
+    day = datetime.datetime(year, month, 31, 1, 0)
+    return day - datetime.timedelta(days=(day.weekday() + 1) % 7)
+
+
+def uk_time(stamp) -> str:
+    """A record's UTC timestamp as the date and time in the UK, e.g.
+    "2026-11-27 14:05". British Summer Time runs from 01:00 UTC on the
+    last Sunday of March to 01:00 UTC on the last Sunday of October; the
+    rule is applied here so neither the image nor a Windows laptop needs
+    time zone data. Anything that is not a timestamp is shown as far as
+    its date."""
+    text = stamp if isinstance(stamp, str) else ""
+    try:
+        utc = datetime.datetime.strptime(text[:19], "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return text[:10]
+    summer = _last_sunday(utc.year, 3) <= utc < _last_sunday(utc.year, 10)
+    return (utc + datetime.timedelta(hours=1 if summer else 0)).strftime("%Y-%m-%d %H:%M")
 
 
 def group_projects(rows: Sequence[Dict]) -> List[Dict]:
