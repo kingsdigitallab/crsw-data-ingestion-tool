@@ -216,6 +216,32 @@ class TestChecks(PromoterBase):
         self.assertIsNotNone(rep.existing_record)
         self.assertIn("2 member(s) added", rep.warnings[0])
 
+    def test_a_deposit_to_an_existing_dataset_leaves_its_description(self):
+        # r14, through the promoter: whatever the staged deposit says of
+        # the dataset, the stored description stands and the files go in.
+        dep = self.stage()
+        stored_meta = dict(dep.meta, abstract="stored " * 60, license="CC-BY-NC-4.0",
+                           creator="The archive", version="2-1", notes="as received")
+        existing, _, _, _ = deposit_logic.assemble_record(
+            stored_meta, None, [record.manifest_entry("old.csv", "b" * 64, 3)],
+            "alice", "2026-01-01T00:00:00Z", "11111111-1111-4111-8111-111111111111")
+        self.s3.put_object(Bucket="crsw", Key=DEST + "/dataset.promo.json",
+                           Body=deposit_logic.record_bytes(existing))
+        self.s3.put_object(Bucket="crsw", Key=DEST + "/old.csv", Body=b"old")
+        self.assertNotEqual(dep.meta["abstract"], existing["abstract"])
+        rep = check(dep, self.store, self.cfg, TERMS, CODES)
+        self.assertEqual(rep.problems, [])
+        out = promote(dep, rep, self.store, self.log, TERMS, CODES)
+        self.assertTrue(out.promoted, out.error)
+        rec = record.parse_record(self.s3.get_object(
+            Bucket="crsw", Key=DEST + "/dataset.promo.json")["Body"].read().decode())
+        for field in deposit_logic.DESCRIPTION_FIELDS:
+            self.assertEqual(rec.get(field), existing.get(field), field)
+        self.assertEqual(rec["version"], "2-1")
+        self.assertEqual(rec["license"], "CC-BY-NC-4.0")
+        self.assertEqual([e["path"] for e in rec["files"]], ["old.csv", "one.csv", "sub/r.md"])
+        self.assertEqual(rec["depositors"], ["alice", "k1234567"])
+
     def test_hand_edited_destination_record_is_a_problem(self):
         dep = self.stage()
         bad = {"schema_version": "0.5", "identifier": "rs2/other/green/0_raw/x",

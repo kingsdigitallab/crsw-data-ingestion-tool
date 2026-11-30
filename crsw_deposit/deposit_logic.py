@@ -115,11 +115,21 @@ INHERITED_FIELDS = ("domain", "steward", "version", "subject", "abstract", "lice
                     "source_type", "source_detail", "creator", "provider",
                     "spatial", "spatial_note", "notes")
 
-# r11: descriptive fields a deposit keeps from the existing record
-# unless it supplies its own, the derived_from rule (r8 §3) applied to
-# the rest of the optional tier.
+# r11: the optional descriptive fields a re-deposit must never drop.
+# Since r14 they follow the stricter rule below with the rest of the
+# description: the stored value stands, whatever the deposit supplies.
+# (The name is from r11, when a deposit that supplied one replaced it.)
 KEPT_UNLESS_SUPPLIED = ("provider", "spatial", "spatial_note", "notes",
                         "language", "ethics_ref")
+
+# r14: a dataset's description. A deposit to a dataset that exists adds
+# files and never changes these: assemble_record takes each from the
+# stored record. A change to one is a deliberate act with its own route
+# (promoter recategorise --changes), never a side effect of a deposit.
+REQUIRED_DESCRIPTION = ("abstract", "subject", "domain")
+DESCRIPTION_FIELDS = REQUIRED_DESCRIPTION + (
+    "steward", "license", "creator", "source_type",
+    "source_detail") + KEPT_UNLESS_SUPPLIED
 
 
 def defaults_from_record(existing: Optional[Dict]) -> Dict:
@@ -160,6 +170,38 @@ def version_not_lower(new, existing) -> bool:
     return a >= b
 
 
+def kept_version(new, existing):
+    """The version a deposit to an existing dataset leaves it at (r14):
+    the stored one, unless the deposit's is higher. A stored value that
+    is not a version gives way to the deposit's."""
+    a, b = _version_tuple(new), _version_tuple(existing)
+    if b is None:
+        return new
+    if a is None or a < b:
+        return existing
+    return new
+
+
+def stored_description(meta: Dict, existing: Dict) -> Dict:
+    """`meta` as a deposit to `existing` may use it (r14): every field
+    of the description as the stored record has it, an optional one
+    the record lacks left empty and never filled from the deposit. A
+    required field the stored record lacks (no valid record does) is
+    the deposit's, so a damaged record cannot empty the new one.
+    Subjects come with their vocabulary_version and without this
+    deposit's category_history, which is about subjects not used."""
+    out = dict(meta)
+    for field in DESCRIPTION_FIELDS:
+        stored = existing.get(field)
+        if stored or field not in REQUIRED_DESCRIPTION:
+            out[field] = list(stored) if isinstance(stored, list) else stored
+    if existing.get("subject"):
+        out["vocabulary_version"] = existing.get("vocabulary_version")
+        out["category_history"] = []
+    out["version"] = kept_version(meta.get("version"), existing.get("version"))
+    return out
+
+
 def assemble_record(meta: Dict, existing: Optional[Dict],
                     entries: List[Dict], depositor: str, now: str,
                     dataset_uuid: str, created: Optional[str] = None
@@ -178,17 +220,21 @@ def assemble_record(meta: Dict, existing: Optional[Dict],
     - depositors accumulate, first-seen order, no repeats
     - provenance activities accumulate too: the existing list followed by
       whatever this deposit supplies (r8 §3, decided); derived_from is
-      this deposit's list if it supplies one, else the existing one, and
-      so are provider, spatial, spatial_note, notes, language and
-      ethics_ref (r11): a re-deposit never silently drops them
+      this deposit's list if it supplies one, else the existing one
+    - r14: the description of a dataset that exists stands
+      (DESCRIPTION_FIELDS, stored_description), whatever this deposit
+      sent, and its version is never lowered (kept_version). A first
+      deposit's description is its own.
     The result is NOT validated here: callers run record.validate_record
     with their vocabulary and treat errors as fatal before writing."""
     existing = existing or {}
+    if existing:
+        meta = stored_description(meta, existing)
     existing_files = existing.get("files") or None
     provenance = list(existing.get("provenance") or []) + list(
         meta.get("provenance") or [])
     derived_from = meta.get("derived_from") or existing.get("derived_from")
-    kept = {name: meta.get(name) or existing.get(name) for name in KEPT_UNLESS_SUPPLIED}
+    kept = {name: meta.get(name) for name in KEPT_UNLESS_SUPPLIED}
     # r9: category history accumulates the same way (the promoter adds
     # entries when it maps a staged record's stale terms).
     category_history = list(existing.get("category_history") or []) + list(
