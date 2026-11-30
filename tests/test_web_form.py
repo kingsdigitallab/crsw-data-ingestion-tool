@@ -178,7 +178,9 @@ class TestForm(unittest.TestCase):
         self.assertNotIn("use-details", js)
         for marker in ("/deposits/lookup?", "confirm_existing", "unchanged", "merges_with",
                        "description.show(", "description.release()", "stays as it is",
-                       "Loading projects in ", "None yet in ", "Could not load the projects in "):
+                       "Loading projects in ", "None yet in ", "Could not load the projects in ",
+                       "will be added to ", "the same name as a stored file",
+                       "are not meant to be replaced", "Description unchanged."):
             self.assertIn(marker, js, marker)
         # Without the read role the form is as it was.
         html = self.client.get("/").text

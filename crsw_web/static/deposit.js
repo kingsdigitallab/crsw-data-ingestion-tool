@@ -184,7 +184,7 @@
       if (f.noise && !f.refused) {
         var lab = document.createElement("label");
         var cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = f.include;
-        cb.addEventListener("change", function () { f.include = cb.checked; updateSlip(); });
+        cb.addEventListener("change", function () { f.include = cb.checked; updateSlip(); destination.refresh(); });
         lab.appendChild(cb); lab.appendChild(document.createTextNode(" include anyway"));
         td1.appendChild(lab);
       }
@@ -205,6 +205,7 @@
     note.hidden = !dropped;
     if (dropped) note.textContent = dropped + " already in the list, skipped.";
     updateSlip();
+    if (!$("submit").disabled) destination.refresh();
   }
   $("pick-files").addEventListener("change", function () { addFiles(this.files, false); this.value = ""; });
   $("pick-folder").addEventListener("change", function () { addFiles(this.files, true); this.value = ""; });
@@ -502,7 +503,8 @@
   var destination = (function () {
     var panel = $("destination");
     if (!panel) return { confirm: function () { return false; }, manifest: function () { return null; },
-                         blocked: function () { return null; }, pending: function () { return false; } };
+                         blocked: function () { return null; }, pending: function () { return false; },
+                         refresh: function () {} };
     var text = $("destination-text"), notes = $("destination-notes"),
         existing = $("destination-existing"), confirmBox = $("confirm-existing"),
         restricted = $("restricted"), restrictedNote = $("restricted-note"),
@@ -633,22 +635,32 @@
       if (!d) { panel.hidden = true; return; }
       panel.hidden = false;
       var sum = d.summary;
+      var clashes = [];
       if (d.exists && sum) {
         panel.classList.add("exists");
+        // Chosen files whose path the dataset already holds. Whether the
+        // contents differ is known only once a file is uploaded.
+        var stored = {};
+        (d.manifest || []).forEach(function (e) { stored[e.path] = true; });
+        var chosen = files.filter(wanted);
+        clashes = chosen.filter(function (f) { return stored[f.member]; }).map(function (f) { return f.member; });
+        var fresh = chosen.length - clashes.length;
         text.innerHTML = "";
-        text.appendChild(document.createTextNode("This dataset exists: "));
-        var code = document.createElement("code"); code.textContent = d.identifier; text.appendChild(code);
-        text.appendChild(document.createTextNode(", " + sum.files + " file" + (sum.files === 1 ? "" : "s") +
-          ", version " + (sum.version || "?") + ", last changed " + (sum.modified || "").slice(0, 10) +
-          (sum.depositor ? " by " + sum.depositor : "") + ". Your files will be added to it; a file with the same " +
-          "path replaces the stored one (the previous copy is kept by storage versioning). Nothing is removed." +
-          (description.shown() ? " Its description is shown below and stays as it is." : "")));
+        text.appendChild(document.createTextNode(
+          (!chosen.length ? "Your files" : fresh ? plural(fresh, "file") : "No new files") + " will be added to "));
+        var code = document.createElement("code"); code.textContent = sum.dataset || d.identifier;
+        code.title = d.identifier; text.appendChild(code);
+        text.appendChild(document.createTextNode(" (version " + (sum.version || "?") + ", " + plural(sum.files, "file") +
+          ", last changed " + (sum.modified || "").slice(0, 10) + (sum.depositor ? " by " + sum.depositor : "") +
+          "). Its description stays as it is" + (description.shown() ? ", and is shown below" : "") +
+          ". Nothing is removed."));
         existing.hidden = false;
       } else if (d.pending && d.pending.length) {
         panel.classList.add("pending");
         var p = d.pending[0];
         text.textContent = "A deposit to this dataset by " + p.user + " is waiting for promotion (" +
-          p.files + " file" + (p.files === 1 ? "" : "s") + "). Your files will be added to the same dataset.";
+          plural(p.files, "file") + "). Your files will be added to the same dataset, and its description " +
+          "will be the one given by whichever deposit is checked first.";
         existing.hidden = false;
       } else {
         panel.classList.add("new");
@@ -657,6 +669,21 @@
         restrictedNote.hidden = val("restricted") !== "yes";
       }
       if (!(d.exists || (d.pending && d.pending.length))) confirmBox.checked = false;
+      // A file of the same name: say so before the upload, per file for
+      // a few and as a count for many. Raw and released data are not
+      // meant to be replaced; that is a warning here, not a refusal.
+      if (clashes.length) {
+        var tail = " the same name as a stored file. If the contents differ, " + (clashes.length === 1 ? "it" : "each") +
+          " will replace the stored copy. The earlier copy is kept by storage versioning.";
+        if (clashes.length <= 5) clashes.forEach(function (m) { li("", m).appendChild(document.createTextNode(" has" + tail)); });
+        else li(clashes.length + " chosen files have" + tail);
+        var state = val("state");
+        if (state === "0_raw" || state === "2_final") {
+          li(state === "0_raw" ? "Raw files" : "Released files")
+            .appendChild(document.createTextNode(" are not meant to be replaced. Consider a new file name, or a new dataset name, instead."));
+          notes.lastChild.className = "warn";
+        }
+      }
       if (stale.subject) li("Its stored subjects are no longer all in the list: tick the nearest ones below. The stored description stands either way.");
       if (stale.domain) li("Its stored domain is no longer in the list: choose the nearest below. The stored description stands either way.");
       (d.elsewhere || []).forEach(function (r) {
@@ -700,6 +727,8 @@
         return null;
       },
       confirm: function () { return !!confirmBox.checked; },
+      // The chosen files changed: say again what will happen to them.
+      refresh: function () { if (dest) render(dest); },
       manifest: function () { return dest && dest.exists ? dest.manifest : null; },
       pending: function () { return !!(dest && !dest.exists && dest.pending && dest.pending.length); }
     };
@@ -850,9 +879,12 @@
         var box = $("result"); box.hidden = false; box.className = "result";
         var what = r.body.files + " file(s) and the dataset record are in the holding area.";
         if (r.body.merges_with) {
-          what = "Added to " + r.body.merges_with.split("/").pop() + ": " +
-            r.body.added.length + " added, " + r.body.updated.length + " updated, " +
-            r.body.unchanged.length + " unchanged. The checking step merges them into the dataset within a few minutes.";
+          var n = { added: r.body.added.length, updated: r.body.updated.length, unchanged: r.body.unchanged.length };
+          var count = function (k) { return k + " file" + (k === 1 ? "" : "s"); };
+          what = count(n.added) + " added to " + r.body.merges_with.split("/").pop() +
+            (n.updated ? ", " + n.updated + " replaced" : "") +
+            (n.unchanged ? ", " + n.unchanged + " unchanged" : "") +
+            ". Description unchanged. The checking step merges them into the dataset within a few minutes.";
         }
         box.innerHTML = "<h3>Deposited</h3><p></p><p>Record: <code></code></p><p><a></a></p>";
         box.querySelector("p").textContent = what;

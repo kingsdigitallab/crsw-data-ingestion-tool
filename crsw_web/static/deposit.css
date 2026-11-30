@@ -221,6 +221,7 @@ code.sha { color: var(--muted); }
 .destination-text { margin: 0; }
 .destination-text code { font-size: .9rem; }
 .destination-notes { margin: .4rem 0 0; padding-left: 1.2rem; color: var(--muted); }
+.destination-notes li.warn { color: var(--danger); }
 .destination-actions { display: flex; flex-wrap: wrap; gap: .6rem 1.5rem; align-items: center; margin-top: .5rem; }
 .destination-actions[hidden], .destination-notes[hidden], .restricted[hidden] { display: none; }
 .destination-actions .confirm { font-weight: 600; }
