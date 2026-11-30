@@ -42,3 +42,23 @@ makes the client wait and ask again, and the re-run wrote 4,609 passages
 (512 kept, 4,097 new; CR2021_01026.pdf alone is 1,076 pages). The second
 file has no text layer and sits in the file as a `NO_TEXT` row: the OCR
 question, still open.
+
+## What a re-deposit keeps, 30 November 2026 (r14)
+
+The decision above left the merge alone: a re-deposit's description
+replaced the stored one, and the form's prefill was the only guard.
+That let a blank licence box rewrite a dataset's licence as the default.
+
+From r14 (`docs/specs/DEPOSIT_TOOL_SPEC_R14.md`) a deposit to a dataset
+that exists adds files and never changes its description. The stored
+abstract, subjects, domain, steward, licence, creator, source fields,
+provider, places, notes, language and ethics reference stand, whatever
+the deposit sent; a field the stored record lacks is not filled; the
+version is the stored one unless the deposit's is higher. Files,
+coverage, depositors and origin behave as before. The rule is
+`deposit_logic.stored_description`, inside `assemble_record`, so the
+promoter applies it even when the service could not see the destination.
+
+`defaults_from_record` is still what the form and the command-line tool
+show; it no longer decides what is written. A description is changed by
+KDL with a change file (`promoter recategorise --changes`).

@@ -1179,8 +1179,8 @@ def prompt_metadata(args, vocab_dict: Dict, list_dirs=None,
             % (meta["dataset"], existing.get("version", "?"),
                len(existing.get("files", [])),
                (existing.get("modified") or "?")[:10]))
-        say("Adding to it. Current values will be kept unless you "
-            "change them.")
+        say("Adding to it. Its description stays as it is; only version "
+            "and coverage can change.")
     # What a re-deposit inherits: one rule, shared with the web form.
     inherited = deposit_logic.defaults_from_record(existing)
 
