@@ -817,6 +817,11 @@ class TestCentreStrandRefusal(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("crsw_web.bulk", f.call_args[0][0])
 
+    def test_help_offers_only_the_deposit_strands(self):
+        text = deposit.build_parser().format_help()
+        self.assertIn("--strand {rs1,rs2,rs3,rs4}", text)
+        self.assertNotIn("centre", text)
+
     def test_menu_offers_only_the_deposit_strands(self):
         self.assertEqual([s for _, s, _ in deposit.STRAND_ENTRIES],
                          list(deposit.keys.DEPOSIT_STRANDS))

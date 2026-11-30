@@ -763,7 +763,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--include-noise", action="store_true",
                    help="deposit OS/editor noise files (.DS_Store, "
                         "Thumbs.db, ._* etc.) instead of excluding them")
-    p.add_argument("--strand", choices=keys.STRANDS)
+    # Help offers the strands a researcher deposits to. `centre` still
+    # parses, so main() can refuse it with the message that names the
+    # bulk route instead of argparse's bare "invalid choice".
+    p.add_argument("--strand", choices=keys.STRANDS,
+                   metavar="{%s}" % ",".join(keys.DEPOSIT_STRANDS))
     p.add_argument("--project")
     p.add_argument("--dataset", help="dataset name within the project "
                    "(r6: a project may hold several datasets)")
