@@ -7,7 +7,7 @@ name = "crsw-deposit"
 # The release this tree was last tagged as; raise it with each tag. (What
 # a running service reports is CRSW_VERSION, from `git describe --tags`.
 # crsw_deposit.__version__ is a different number: the record schema's.)
-version = "0.23.0"
+version = "0.24.0"
 description = "CRSW deposit conventions, command-line tool and web deposit service"
 requires-python = ">=3.8"
 # crsw_deposit itself has NO runtime dependencies: the CLI runs from a
