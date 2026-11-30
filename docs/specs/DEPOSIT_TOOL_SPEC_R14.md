@@ -36,7 +36,7 @@ When a deposit is merged into an existing record:
 |---|---|
 | abstract, subject, domain, steward, license, creator, source_type, source_detail | the stored value stands |
 | provider, spatial, spatial_note, notes, language, ethics_ref | the stored value stands |
-| a field the stored record does not have | stays empty; a deposit does not fill it |
+| an optional field the stored record does not have | stays empty; a deposit does not fill it |
 | vocabulary_version, category_history | the stored ones; they belong to the stored subjects |
 | version | the stored one, unless the deposit's is higher |
 | files | added and updated, never removed (r5, unchanged) |
@@ -46,7 +46,10 @@ When a deposit is merged into an existing record:
 | dataset_uuid, created | kept (r5, unchanged) |
 
 A dataset's first deposit is described by that deposit, as before. The
-default licence applies only then.
+default licence applies only then. (Abstract, subject and domain are
+required, so every valid record has them. Should a damaged stored record
+lack one, the deposit's value is used so the merged record is not left
+without it.)
 
 The rule is one function, `deposit_logic.stored_description`, applied
 inside `deposit_logic.assemble_record` whenever it is given an existing
@@ -65,29 +68,51 @@ leader or KDL.
 
 ## 4. What each route does
 
-- **Promoter.** No change to its code. A staged record still carries
-  what the form sent; the merge does not use it.
-- **Web form.** Unchanged in this revision. Showing the stored
-  description read-only is form work that follows separately.
+- **Promoter.** The merge is unchanged code: a staged record still
+  carries what the form sent, and the merge does not use it. One check
+  is added (section 5).
+- **Web form.** When it finds the dataset it shows the stored
+  description and locks it; version, coverage and Derivation stay open.
+  The "Use its details" button is gone. The fields are still sent, so
+  the service's own checks are unchanged.
 - **Command-line tool.** Its questions are unchanged (decision of 30
   November 2026: the command line is the backup route). On an existing
-  dataset it still offers subjects and "Update the abstract?", and what
-  is typed there is not used. It says so before asking: "Its description
+  dataset it still asks "Update the abstract?", and asks for subjects
+  when the stored ones are no longer all in the vocabulary; what is
+  typed there is not used. It says so before asking: "Its description
   stays as it is; only version and coverage can change."
 - **`crsw_web.bulk`.** A prepared record staged over an existing dataset
   adds files only. A changed description for a `centre` dataset goes
   through a change file, as the readable (CD)ISaW abstracts did.
 
-## 5. Known edge: stored subjects that are out of date
+## 5. A stored description that no longer passes
 
 If the vocabulary has changed and a stored record still carries a
 retired or renamed term, a deposit to that dataset no longer brings
-fresh subjects with it. The merged record fails validation and the
-deposit stays in staging (`promotion_failed`, "assembled record
-invalid"). The promoter's replay of vocabulary changes, at the end of
-every run, brings the stored record up to date, and the next run
-promotes the deposit. The command-line tool refuses the same deposit
-with the unknown-subject message until the replay has run.
+fresh subjects with it, so the merged record cannot be valid.
+
+**Checked before anything moves.** `deposit_logic.merged_record_errors`
+assembles and validates the merged record without writing it.
+
+- The promoter's check reports "merged record invalid: ..." as a
+  problem. The deposit is refused whole and stays in staging; nothing
+  is copied into the dataset. A dry run shows the same.
+- The command-line tool says so after the preview, before its dry-run
+  exit and before any upload: nothing uploaded, the reason, and that
+  KDL brings the description up to date.
+
+**How it clears.** The promoter's replay of the vocabulary's changes,
+at the end of a full run, rewrites the stored record, and a later run
+promotes the waiting deposit. The replay does not run when the run was
+narrowed to one user or deposit, when the vocabulary could not be
+fetched, or when its marker says nothing has changed; and it leaves a
+record it refuses. In those cases the deposit waits until someone runs
+`promoter recategorise` for that dataset.
+
+Decided 30 November 2026, in place of two alternatives: letting the
+deposit's subjects replace invalid stored ones (a deposit would then
+change a description), and leaving the failure to happen after the
+files had been copied.
 
 ## 6. Not in this revision
 

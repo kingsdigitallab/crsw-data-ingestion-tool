@@ -336,7 +336,7 @@ closed while browsing, open once a search, filter or question narrowed
 the list. Ten projects a page (`page`, `per` of 10, 25 or 50; a size
 chosen in the address is remembered in a cookie, so no script is
 needed). `/datasets.json` stays unpaged: the form's pickers read every
-row of a strand from it.
+row of a strand from it, up to its `limit` of 500.
 
 **22 October 2026, the question-to-filter step retired.** The first
 meaning-search test against two real amber deposits showed the step
