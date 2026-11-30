@@ -168,16 +168,24 @@ class TestForm(unittest.TestCase):
             Settings(**dict(SETTINGS, read_s3_access_key="r", read_s3_secret_key="r")),
             s3_client=self.s3, vocab_dict=VOCAB, read_client=object()))
         html = client.get("/").text
-        for marker in ('id="destination"', 'id="confirm-existing"', 'id="use-details"',
-                       'list="project-options"', 'list="dataset-options"',
+        self.assertNotIn("use-details", html)      # r14: the stored description is shown, not offered
+        self.assertNotIn("<datalist", html)        # a visible list, not the browser's own
+        for marker in ('id="destination"', 'id="confirm-existing"',
+                       'id="strand-status"', 'id="project-results"', 'id="dataset-results"',
                        'id="restricted"', "restricting beyond the strand"):
             self.assertIn(marker, html, marker)
         js = client.get("/static/deposit.js").text
-        for marker in ("/deposits/lookup?", "confirm_existing", "unchanged", "merges_with"):
+        self.assertNotIn("use-details", js)
+        for marker in ("/deposits/lookup?", "confirm_existing", "unchanged", "merges_with",
+                       "description.show(", "description.release()", "stays as it is",
+                       "Loading projects in ", "None yet in ", "Could not load the projects in ",
+                       "will be added to ", "the same name as a stored file",
+                       "are not meant to be replaced", "Description unchanged."):
             self.assertIn(marker, js, marker)
         # Without the read role the form is as it was.
         html = self.client.get("/").text
-        for marker in ('id="destination"', 'id="confirm-existing"', 'list="project-options"',
+        for marker in ('id="destination"', 'id="confirm-existing"', 'id="project-results"',
+                       'id="strand-status"',
                        'id="restricted"'):
             self.assertNotIn(marker, html, marker)
 

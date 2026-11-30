@@ -20,7 +20,7 @@
 
   <section class="step" id="step-describe">
     <h2><span class="n">1</span>Describe the dataset</h2>
-    <p class="lede">The same questions the command-line tool asks. Fields marked with a dot are required.</p>
+    <p class="lede">Fields marked with a dot are required.</p>
 
     <div class="grid two">
       <fieldset class="field" data-field="strand">
@@ -42,19 +42,20 @@
       </fieldset>
     </div>
 
+    {% if read_enabled %}<p class="hint strand-status" id="strand-status" aria-live="polite" hidden></p>{% endif %}
     <div class="grid two">
       <div class="field" data-field="project">
         <label for="project">Project <i class="req"></i></label>
-        <input id="project" name="project" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. csac" required{% if read_enabled %} list="project-options"{% endif %}>
-        {% if read_enabled %}<datalist id="project-options"></datalist>{% endif %}
-        <p class="hint">Lowercase letters, digits and hyphens. A project can hold several datasets.{% if read_enabled %} Existing projects in the strand are offered as you type.{% endif %}</p>
+        <input id="project" name="project" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. csac" required>
+        {% if read_enabled %}<ul class="lookup-results place-results" id="project-results" hidden></ul>{% endif %}
+        <p class="hint">Lowercase letters, digits and hyphens. A project can hold several datasets.{% if read_enabled %} The strand's existing projects are listed when you click in the box.{% endif %}</p>
         <p class="error" hidden></p>
       </div>
       <div class="field" data-field="dataset">
         <label for="dataset">Dataset <i class="req"></i></label>
-        <input id="dataset" name="dataset" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. sentinel2-imagery" required{% if read_enabled %} list="dataset-options"{% endif %}>
-        {% if read_enabled %}<datalist id="dataset-options"></datalist>{% endif %}
-        <p class="hint">Names the collection these files belong to.{% if read_enabled %} Choose an existing dataset to add files to it, or type a new name.{% endif %}</p>
+        <input id="dataset" name="dataset" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. sentinel2-imagery" required>
+        {% if read_enabled %}<ul class="lookup-results place-results" id="dataset-results" hidden></ul>{% endif %}
+        <p class="hint">Names the collection these files belong to.{% if read_enabled %} Pick an existing dataset from the list to add files to it, or type a new name.{% endif %}</p>
         <p class="error" hidden></p>
       </div>
     </div>
@@ -63,7 +64,6 @@
       <p class="destination-text" id="destination-text"></p>
       <ul class="destination-notes" id="destination-notes" hidden></ul>
       <div class="destination-actions" id="destination-existing" hidden>
-        <button type="button" class="link" id="use-details">Use its details</button>
         <label class="confirm"><input type="checkbox" id="confirm-existing"> Add my files to this dataset</label>
       </div>
       <fieldset class="restricted" id="restricted" hidden>
@@ -316,7 +316,7 @@
     <dt>Depositor</dt>
     <dd>{{ user.username }} <small class="hint">recorded on the dataset and shown to members (<a href="/privacy">more</a>)</small></dd>
   </dl>
-  <p class="slip-note">Deposits land in a holding area first. A checking step inside KCL moves them to this path after review.</p>
+  <p class="slip-note">Deposits land in a holding area first. An automatic checking step inside KCL moves them to this path once its checks pass.</p>
 </aside>
 </main>
 

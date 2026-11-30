@@ -328,12 +328,15 @@ in place the flat table (one row per dataset, the whole identifier in a
 project. The find page now folds the rows into projects
 (`catalogue.group_projects`, in order of first appearance so a
 newest-first list and a question's ranking both survive), each a row
-that opens to its datasets with state, depositor, files, size and date;
+that opens to its datasets with state, depositor, files, size, and the
+date and time of the last change in UK time (`catalogue.uk_time`, since
+30 November 2026; the summer-time rule is applied in code, so no time
+zone data is needed);
 closed while browsing, open once a search, filter or question narrowed
 the list. Ten projects a page (`page`, `per` of 10, 25 or 50; a size
 chosen in the address is remembered in a cookie, so no script is
 needed). `/datasets.json` stays unpaged: the form's pickers read every
-row of a strand from it.
+row of a strand from it, up to its `limit` of 500.
 
 **22 October 2026, the question-to-filter step retired.** The first
 meaning-search test against two real amber deposits showed the step

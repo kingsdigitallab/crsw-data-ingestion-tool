@@ -122,6 +122,14 @@ MESSAGES = {
         "NOT written. Files that already uploaded are fine and a re-run is\n"
         "safe. This is a tool problem, not yours: re-run with --verbose and\n"
         "send the output to eResearch."),
+    "stored_description_invalid": (
+        "Nothing deposited, and nothing was uploaded. Adding files never\n"
+        "changes a dataset's description, and the description stored for\n"
+        "this dataset no longer passes the checks:\n"
+        "  {errors}\n"
+        "It has to be brought up to date first (KDL does this; it usually\n"
+        "happens by itself within minutes of a vocabulary change). Try\n"
+        "again later, or contact KDL quoting the line above."),
     "restricted_first": (
         "Nothing deposited: access restrictions must be in place BEFORE the\n"
         "first deposit, not applied afterwards. Depositing first and\n"
@@ -763,7 +771,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--include-noise", action="store_true",
                    help="deposit OS/editor noise files (.DS_Store, "
                         "Thumbs.db, ._* etc.) instead of excluding them")
-    p.add_argument("--strand", choices=keys.STRANDS)
+    # Help offers the strands a researcher deposits to. `centre` still
+    # parses, so main() can refuse it with the message that names the
+    # bulk route instead of argparse's bare "invalid choice".
+    p.add_argument("--strand", choices=keys.STRANDS,
+                   metavar="{%s}" % ",".join(keys.DEPOSIT_STRANDS))
     p.add_argument("--project")
     p.add_argument("--dataset", help="dataset name within the project "
                    "(r6: a project may hold several datasets)")
@@ -1179,8 +1191,8 @@ def prompt_metadata(args, vocab_dict: Dict, list_dirs=None,
             % (meta["dataset"], existing.get("version", "?"),
                len(existing.get("files", [])),
                (existing.get("modified") or "?")[:10]))
-        say("Adding to it. Current values will be kept unless you "
-            "change them.")
+        say("Adding to it. Its description stays as it is; only version "
+            "and coverage can change.")
     # What a re-deposit inherits: one rule, shared with the web form.
     inherited = deposit_logic.defaults_from_record(existing)
 
@@ -1481,6 +1493,23 @@ def _verify_stored_size(rclone, args, key: str, expected: int) -> None:
             "verify_failed",
             "size mismatch at %s: expected %d, stored %s"
             % (key, expected, entry.get("Size")))
+
+
+def stored_description_problem(meta, existing, entries, vocab_dict):
+    """The message for a deposit that cannot be merged because the
+    dataset's stored description no longer passes the checks, or None.
+    r14: the stored description stands in the merged record, so this is
+    known before a single file is uploaded. The same validation as the
+    record written after the uploads (perform_deposits)."""
+    errors = deposit_logic.merged_record_errors(
+        meta, existing, entries, record.default_depositor(),
+        lambda rec: record.validate_record(
+            rec, vocab.all_terms(vocab_dict), vocab.domain_codes(vocab_dict),
+            vocab.activity_codes(vocab_dict),
+            provider_slugs=vocab.provider_slugs(vocab_dict)))
+    if not errors:
+        return None
+    return MESSAGES["stored_description_invalid"].format(errors="\n  ".join(errors))
 
 
 def perform_deposits(rclone, args, plans, meta, entries, existing,
@@ -1821,6 +1850,11 @@ def main(argv=None) -> int:
     say("\nPlanned deposit:")
     for line in preview_lines(plans, meta, existing, classification):
         say(line)
+
+    # r14: said now, under --dry-run too, before anything is uploaded.
+    problem = stored_description_problem(meta, existing, entries, vocab_dict)
+    if problem:
+        return fail(problem)
 
     if args.dry_run:
         say("\n--dry-run: nothing was uploaded, no temp files were written.")

@@ -159,6 +159,13 @@ class TestReadOnlyClient(unittest.TestCase):
 
 
 class TestFind(CatalogueBase):
+    def test_pages_show_the_time_in_uk_time(self):
+        # Seeded at 2026-09-01T00:00:00Z, which is 01:00 in British Summer Time.
+        c = self.app()
+        self.assertIn("2026-09-01 01:00", c.get("/datasets").text)
+        page = c.get("/datasets/" + GREEN).text
+        self.assertIn("2026-09-01 01:00 by k1234567; last changed 2026-09-01 01:00 (UK time)", page)
+
     def test_the_record_route_fetches_the_record_once(self):
         counting = Counting(self.s3)
         c = TestClient(create_app(Settings(**READ), s3_client=self.s3, vocab_dict=VOCAB,
@@ -293,6 +300,33 @@ class TestArchiveNote(CatalogueBase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.headers["content-type"], "application/octet-stream")
         self.assertTrue(r.headers["content-disposition"].startswith("attachment"))
+
+
+@unittest.skipUnless(HAVE_WEB, "web extras not installed")
+class TestUkTime(unittest.TestCase):
+    """Find data shows when, in UK time, worked out without time zone data."""
+
+    def test_winter_is_utc_and_summer_is_an_hour_on(self):
+        from crsw_web.catalogue import uk_time
+        self.assertEqual(uk_time("2026-11-27T14:05:09Z"), "2026-11-27 14:05")
+        self.assertEqual(uk_time("2026-07-01T23:30:00Z"), "2026-07-02 00:30")
+
+    def test_either_side_of_both_clock_changes(self):
+        from crsw_web.catalogue import uk_time
+        # 2026: clocks go forward on 29 March and back on 25 October.
+        self.assertEqual(uk_time("2026-03-29T00:59:59Z"), "2026-03-29 00:59")
+        self.assertEqual(uk_time("2026-03-29T01:00:00Z"), "2026-03-29 02:00")
+        self.assertEqual(uk_time("2026-10-25T00:59:59Z"), "2026-10-25 01:59")
+        self.assertEqual(uk_time("2026-10-25T01:00:00Z"), "2026-10-25 01:00")
+        # 2024: 31 March is itself the last Sunday.
+        self.assertEqual(uk_time("2024-03-31T01:00:00Z"), "2024-03-31 02:00")
+        self.assertEqual(uk_time("2024-03-31T00:30:00Z"), "2024-03-31 00:30")
+
+    def test_what_is_not_a_timestamp_is_shown_to_its_date(self):
+        from crsw_web.catalogue import uk_time
+        self.assertEqual(uk_time("2026-09-01"), "2026-09-01")
+        self.assertEqual(uk_time(""), "")
+        self.assertEqual(uk_time(None), "")
 
 
 @unittest.skipUnless(HAVE_WEB, "web extras not installed")

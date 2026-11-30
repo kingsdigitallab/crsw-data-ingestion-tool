@@ -65,7 +65,7 @@
     <div class="projects">
     {% for g in groups %}
     <details class="project"{% if opened %} open{% endif %}>
-      <summary><span class="name">{{ g.project }}</span><span class="tag strand">{{ g.strand }}</span><span class="meta">{{ g.counted }} · {{ g.files }} file{% if g.files != 1 %}s{% endif %} · {{ g.size }} · {{ g.modified[:10] }}</span></summary>
+      <summary><span class="name">{{ g.project }}</span><span class="tag strand">{{ g.strand }}</span><span class="meta">{{ g.counted }} · {{ g.files }} file{% if g.files != 1 %}s{% endif %} · {{ g.size }} · {{ g.modified|uk_time }}</span></summary>
       <table class="files results">
         <thead><tr><th>Dataset</th><th>State</th><th>Depositor</th><th class="num">Files</th><th class="num">Size</th><th>Modified</th></tr></thead>
         <tbody>
@@ -84,7 +84,7 @@
           <td>{{ r.depositor or "" }}</td>
           <td class="num">{{ r.files }}</td>
           <td class="num">{{ sizes[r.identifier] }}</td>
-          <td>{{ (r.modified or "")[:10] }}</td>
+          <td>{{ r.modified|uk_time }}</td>
         </tr>
         {% endfor %}
         {% endfor %}

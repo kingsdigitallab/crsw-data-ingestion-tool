@@ -164,7 +164,7 @@ class TestAssembleRecord(unittest.TestCase):
 class TestR11Fields(unittest.TestCase):
     """r11: domain is a list, primary first; provider, spatial,
     spatial_note, notes, language and ethics_ref are kept from the
-    existing record unless this deposit supplies them."""
+    existing record (since r14, whatever this deposit supplies)."""
 
     def test_domain_string_is_wrapped_and_list_kept(self):
         rec, _, _, _ = deposit_logic.assemble_record(
@@ -174,7 +174,7 @@ class TestR11Fields(unittest.TestCase):
             dict(META, domain=["geo", "quant"]), None, [entry("a.csv")], "k1", NOW, UUID)
         self.assertEqual(rec["domain"], ["geo", "quant"])
 
-    def test_redeposit_keeps_the_fields_unless_supplied(self):
+    def test_redeposit_keeps_the_fields_whatever_is_supplied(self):
         first, _, _, _ = deposit_logic.assemble_record(
             dict(META, provider=["acled"], spatial=["m49:419"], spatial_note="admin1",
                  notes="aggregated", language=["en"], ethics_ref="E1"),
@@ -187,8 +187,128 @@ class TestR11Fields(unittest.TestCase):
         third, _, _, _ = deposit_logic.assemble_record(
             dict(META, spatial=["iso:CO"], notes="new note"), again,
             [entry("c.csv")], "k2", LATER, UUID)
+        # r14: a supplied value no longer replaces the stored one.
         self.assertEqual((third["spatial"], third["notes"], third["provider"]),
-                         (["iso:CO"], "new note", ["acled"]))
+                         (["m49:419"], "aggregated", ["acled"]))
+
+
+class TestStoredDescriptionStands(unittest.TestCase):
+    """r14: a deposit to a dataset that exists adds files and never
+    changes its description, whatever the deposit sent."""
+    STORED = dict(META, abstract="stored " * 60, subject=["forced-labour"],
+                  domain=["geo", "quant"], steward="Sam", license="CC-BY-NC-4.0",
+                  creator="The archive", source_type="archive",
+                  source_detail="Box 12, the county record office", version="2-1",
+                  vocabulary_version="2026-10-01")
+    SENT = dict(META, abstract="sent " * 60, subject=["kilns"], domain=["qual"],
+                steward="Someone else", license="CC-BY-4.0", creator="Me",
+                source_type="other", source_detail="typed in a hurry",
+                provider=["acled"], spatial=["iso:CO"], spatial_note="n", notes="n",
+                language=["es"], ethics_ref="E9", vocabulary_version="2026-11-01",
+                category_history=[{"kind": "rename", "from": ["a"], "to": ["kilns"]}])
+
+    def stored(self, **more):
+        rec, _, _, _ = deposit_logic.assemble_record(
+            dict(self.STORED, **more), None, [entry("a.csv")], "k1", NOW, UUID)
+        return rec
+
+    def again(self, sent, stored=None):
+        rec, _, _, _ = deposit_logic.assemble_record(
+            sent, stored or self.stored(), [entry("b.csv")], "k2", LATER, UUID)
+        return rec
+
+    def test_every_field_of_the_description_is_the_stored_one(self):
+        stored = self.stored()
+        rec = self.again(self.SENT, stored)
+        for field in deposit_logic.DESCRIPTION_FIELDS:
+            self.assertEqual(rec.get(field), stored.get(field), field)
+        self.assertEqual(rec["vocabulary_version"], "2026-10-01")
+        self.assertNotIn("category_history", rec)
+        # What a deposit is for still happens.
+        self.assertEqual([e["path"] for e in rec["files"]], ["a.csv", "b.csv"])
+        self.assertEqual(rec["depositors"], ["k1", "k2"])
+        self.assertEqual(rec["modified"], LATER)
+
+    def test_a_blank_licence_does_not_become_the_default(self):
+        # The fault this rule was written for: the form sends its default
+        # licence when the box is left blank.
+        rec = self.again(dict(META, license="CC-BY-4.0"))
+        self.assertEqual(rec["license"], "CC-BY-NC-4.0")
+        rec = self.again({k: v for k, v in META.items() if k != "license"})
+        self.assertEqual(rec["license"], "CC-BY-NC-4.0")
+
+    def test_an_empty_stored_field_is_not_filled(self):
+        rec = self.again(self.SENT)
+        for field in ("provider", "spatial", "spatial_note", "notes", "language",
+                      "ethics_ref"):
+            self.assertFalse(rec.get(field), field)
+        stored = self.stored()
+        for field in ("creator", "steward", "license"):
+            stored.pop(field)
+        rec = self.again(self.SENT, stored)
+        for field in ("creator", "steward", "license"):
+            self.assertFalse(rec.get(field), field)
+
+    def test_the_stored_history_is_kept_and_not_added_to(self):
+        entry_1 = {"kind": "rename", "from": ["x"], "to": ["forced-labour"]}
+        stored = self.stored(category_history=[entry_1])
+        self.assertEqual(self.again(self.SENT, stored)["category_history"], [entry_1])
+
+    def test_the_version_is_kept_or_raised_and_never_lowered(self):
+        self.assertEqual(self.again(dict(META, version="1-0"))["version"], "2-1")
+        self.assertEqual(self.again(dict(META, version="2-1"))["version"], "2-1")
+        self.assertEqual(self.again(dict(META, version="3-0"))["version"], "3-0")
+        self.assertEqual(deposit_logic.kept_version("1-0", None), "1-0")
+        self.assertEqual(deposit_logic.kept_version("1-0", "not a version"), "1-0")
+        self.assertEqual(deposit_logic.kept_version("nonsense", "2-0"), "2-0")
+
+    def test_coverage_still_widens_and_never_narrows(self):
+        rec = self.again(dict(META, coverage_start="1990", coverage_end="2021"))
+        self.assertEqual(rec["temporal"], {"start": "1990", "end": "2021"})
+        rec = self.again(dict(META, coverage_start="2021", coverage_end="2021"))
+        self.assertEqual(rec["temporal"], {"start": "2020", "end": "2021"})
+
+    def test_origin_keeps_its_own_rules(self):
+        ref = {"kind": "external", "url": "https://a.example"}
+        act = {"activity": "clean", "tool": {"name": "t1"}}
+        rec = self.again(dict(META, derived_from=[ref], provenance=[act]))
+        self.assertEqual((rec["derived_from"], rec["provenance"]), ([ref], [act]))
+
+    def test_a_first_deposit_is_described_by_itself(self):
+        rec, _, _, _ = deposit_logic.assemble_record(
+            self.SENT, None, [entry("a.csv")], "k1", NOW, UUID)
+        self.assertEqual((rec["license"], rec["abstract"], rec["subject"], rec["notes"]),
+                         ("CC-BY-4.0", self.SENT["abstract"], ["kilns"], "n"))
+        self.assertEqual(len(rec["category_history"]), 1)
+
+    def test_a_stored_record_with_no_required_field_cannot_empty_the_new_one(self):
+        damaged = {"dataset_uuid": UUID, "created": NOW,
+                   "temporal": {"start": "2020", "end": "2021"}, "files": [entry("a.csv")]}
+        rec = self.again(self.SENT, damaged)
+        self.assertEqual((rec["abstract"], rec["subject"], rec["domain"]),
+                         (self.SENT["abstract"], ["kilns"], ["qual"]))
+        self.assertFalse(rec.get("license"))
+
+    def test_merged_record_errors_are_found_before_anything_is_written(self):
+        check = lambda rec: record.validate_record(rec, {"forced-labour", "kilns"})
+        # A first deposit has nothing stored to fail.
+        self.assertEqual(deposit_logic.merged_record_errors(
+            self.SENT, None, [entry("b.csv")], "k2", check), [])
+        self.assertEqual(deposit_logic.merged_record_errors(
+            self.SENT, self.stored(), [entry("b.csv")], "k2", check), [])
+        # The stored subject has since left the vocabulary: the deposit's
+        # own subject is valid, and does not rescue it.
+        stale = lambda rec: record.validate_record(rec, {"kilns"})
+        errors = deposit_logic.merged_record_errors(
+            self.SENT, self.stored(), [entry("b.csv")], "k2", stale)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("forced-labour", errors[0])
+
+    def test_the_stored_lists_are_copied_not_shared(self):
+        stored = self.stored()
+        rec = self.again(self.SENT, stored)
+        rec["subject"].append("x")
+        self.assertEqual(stored["subject"], ["forced-labour"])
 
 
 class TestDefaultsFromRecord(unittest.TestCase):

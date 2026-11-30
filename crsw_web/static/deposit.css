@@ -221,6 +221,7 @@ code.sha { color: var(--muted); }
 .destination-text { margin: 0; }
 .destination-text code { font-size: .9rem; }
 .destination-notes { margin: .4rem 0 0; padding-left: 1.2rem; color: var(--muted); }
+.destination-notes li.warn { color: var(--danger); }
 .destination-actions { display: flex; flex-wrap: wrap; gap: .6rem 1.5rem; align-items: center; margin-top: .5rem; }
 .destination-actions[hidden], .destination-notes[hidden], .restricted[hidden] { display: none; }
 .destination-actions .confirm { font-weight: 600; }
@@ -240,10 +241,17 @@ code.sha { color: var(--muted); }
 .pills { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 .4rem; }
 .pills:empty { margin: 0; }
 .pill { display: inline-flex; align-items: center; gap: .35rem; padding: .1rem .3rem .1rem .6rem; border: 1px solid var(--rule); border-radius: 1rem; background: var(--surface); font-size: .9rem; line-height: 1.5; }
+.pills.locked .pill button { display: none; }
+.pills.locked .pill { padding-right: .6rem; }
+.field.locked input[readonly], .field.locked textarea[readonly], .field.locked select:disabled { background: var(--page); color: var(--muted); }
+.field.locked .hint { display: none; }
+.field.locked > label::after, .field.locked > legend::after { content: " (stored, not changed by this deposit)"; font-weight: 400; color: var(--muted); font-size: .88rem; }
 .pill code { font-size: .8rem; color: var(--muted); }
 .pill button { border: 0; background: none; cursor: pointer; font: inherit; font-size: 1.05rem; line-height: 1; padding: 0 .2rem; color: var(--muted); }
 .pill button:hover, .pill button:focus-visible { color: var(--danger); }
 .place-results { margin: .25rem 0 0; border: 1px solid var(--rule); background: var(--surface); max-height: 14rem; padding: 0 .5rem; }
 .place-results li:first-child { border-top: 0; }
 .place-results li.active button { background: var(--page); }
+.strand-status { margin: 0 0 .8rem; padding: .35rem .6rem; border-left: 3px solid var(--rule); background: var(--surface); }
+.strand-status[hidden] { display: none; }
 .place-results small { display: inline; margin: 0 0 0 .5rem; }

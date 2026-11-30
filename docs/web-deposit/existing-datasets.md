@@ -16,7 +16,7 @@ A deposit to a prefix that already holds a dataset is merged by the promoter und
 
 Option 1. The read role, already on the web VM for the find page, is the source: the service reads the promoter's index for existence and the live record for prefill. Nothing is read with the staging key, and the staged record and the promoter's merge are unchanged, so promotion is exactly as before.
 
-What a re-deposit inherits is now one rule in `crsw_deposit.deposit_logic.defaults_from_record`, used by the CLI's prompts and the form's "Use its details", and `version_not_lower` stops a silent version drop on both routes (the CLI warns and asks; the web refuses).
+(Superseded on 30 November 2026 by r14, in the last section below: the form no longer has "Use its details", and the record's values are shown, not offered as defaults that replace the stored ones.) What a re-deposit inherits is now one rule in `crsw_deposit.deposit_logic.defaults_from_record`, used by the CLI's prompts and the form's "Use its details", and `version_not_lower` stops a silent version drop on both routes (the CLI warns and asks; the web refuses).
 
 The form offers existing project and dataset names, says under the dataset name what will happen (exists, waiting for promotion, same name elsewhere, near an existing name, or new, with the r6 §8 restricted-access question for a new one), requires a tick to add to an existing dataset, labels each upload added, updated or unchanged, and says what the deposit did. The service enforces the same confirmation, so the page cannot be bypassed. With the read role off the form is as it was.
 
@@ -42,3 +42,28 @@ makes the client wait and ask again, and the re-run wrote 4,609 passages
 (512 kept, 4,097 new; CR2021_01026.pdf alone is 1,076 pages). The second
 file has no text layer and sits in the file as a `NO_TEXT` row: the OCR
 question, still open.
+
+## What a re-deposit keeps, 30 November 2026 (r14)
+
+The decision above left the merge alone: a re-deposit's description
+replaced the stored one, and the form's prefill was the only guard.
+That let a blank licence box rewrite a dataset's licence as the default.
+
+From r14 (`docs/specs/DEPOSIT_TOOL_SPEC_R14.md`) a deposit to a dataset
+that exists adds files and never changes its description. The stored
+abstract, subjects, domain, steward, licence, creator, source fields,
+provider, places, notes, language and ethics reference stand, whatever
+the deposit sent; an optional field the stored record lacks is not filled; the
+version is the stored one unless the deposit's is higher. Files,
+coverage, depositors and origin behave as before. The rule is
+`deposit_logic.stored_description`, inside `assemble_record`, so the
+promoter applies it even when the service could not see the destination.
+
+`defaults_from_record` is still what the form and the command-line tool
+show; it no longer decides what is written. The form shows the stored
+description locked. The command-line tool still asks its questions, and
+its "Use this lower version anyway?" no longer has any effect: the stored
+version stands unless a higher one is given. A stored description that no
+longer passes the checks refuses the deposit before anything is copied or
+uploaded (`deposit_logic.merged_record_errors`). A description is changed by
+KDL with a change file (`promoter recategorise --changes`).
