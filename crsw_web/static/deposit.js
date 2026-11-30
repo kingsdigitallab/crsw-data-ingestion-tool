@@ -243,9 +243,12 @@
       pills.appendChild(pill);
       if (!quiet && opts.onAdd && byCode[code]) opts.onAdd(byCode[code]);
     }
+    // Only codes the list knows: a stored code that has since left it
+    // would be refused by the service with no way to remove it here,
+    // and the stored record keeps it whatever this form sends (r14).
     function set(codes) {
       pills.textContent = "";
-      (codes || []).forEach(function (code) { add(code, true); });
+      (codes || []).forEach(function (code) { if (byCode[code]) add(code, true); });
     }
     function close() { list.hidden = true; list.textContent = ""; shown = []; active = -1; }
     function lock(on) {
@@ -552,14 +555,16 @@
         .then(function (body) {
           if (strand !== rowsStrand) return;
           rows = body.datasets || [];
-          var p = projectNames().length, d = named(rows, "identifier", function () { return ""; }).length;
+          // A dataset held at two states is one dataset, as on Find data.
+          var p = projectNames().length, seen = {}, d = 0;
+          rows.forEach(function (r) { var k = r.project + "/" + r.dataset; if (!seen[k]) { seen[k] = true; d++; } });
           status(rows.length ? plural(p, "project") + ", " + plural(d, "dataset") + " in " + name +
                                ". Click in Project or Dataset to pick one, or type a new name."
                              : "None yet in " + name + ": type the names for a new project and dataset.");
         })
         .catch(function () {
           if (strand !== rowsStrand) return;
-          rows = []; rowsStrand = "";       // so choosing the strand again tries again
+          rows = [];       // not asked again on every keystroke: another strand and back retries
           status("Could not load the projects in " + name + ". You can still type the names; the note under Dataset will say whether it exists.");
         });
     }
