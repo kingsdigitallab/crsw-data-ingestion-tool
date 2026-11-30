@@ -218,14 +218,16 @@
   // input named `name`, so the form posts a list as before.
   function pillPicker(opts) {
     var search = $(opts.search), list = $(opts.results), pills = $(opts.pills);
-    if (!search) return { add: function () {} };
+    if (!search) return { add: function () {}, set: function () {}, lock: function () {} };
     var byCode = {};
     opts.items.forEach(function (p) { byCode[p.code] = p; });
     var active = -1, shown = [];
     function chosen() {
       return Array.prototype.map.call(pills.querySelectorAll('input[name="' + opts.name + '"]'), function (i) { return i.value; });
     }
-    function add(code) {
+    // `quiet` adds the pill without the picker's side effects (a
+    // provider filling the licence): used when showing stored values.
+    function add(code, quiet) {
       if (!code || chosen().indexOf(code) >= 0) return;
       var p = byCode[code] || { code: code, label: code, detail: "", search: [] };
       var pill = document.createElement("span"); pill.className = "pill"; pill.dataset.code = code;
@@ -238,9 +240,18 @@
       var hidden = document.createElement("input"); hidden.type = "hidden"; hidden.name = opts.name; hidden.value = code;
       pill.appendChild(hidden);
       pills.appendChild(pill);
-      if (opts.onAdd && byCode[code]) opts.onAdd(byCode[code]);
+      if (!quiet && opts.onAdd && byCode[code]) opts.onAdd(byCode[code]);
+    }
+    function set(codes) {
+      pills.textContent = "";
+      (codes || []).forEach(function (code) { add(code, true); });
     }
     function close() { list.hidden = true; list.textContent = ""; shown = []; active = -1; }
+    function lock(on) {
+      search.hidden = on;
+      pills.classList.toggle("locked", on);
+      if (on) close();
+    }
     function matches(q) {
       var have = chosen();
       var starts = [], contains = [];
@@ -295,7 +306,7 @@
       else if (ev.key === "Enter") { ev.preventDefault(); pick(active >= 0 ? active : 0); }
       else if (ev.key === "Escape") { close(); }
     });
-    return { add: add };
+    return { add: add, set: set, lock: lock };
   }
   function pageJson(id) {
     var el = document.getElementById(id);
@@ -392,6 +403,96 @@
     });
   })();
 
+  // ----- the description of a dataset that exists (r14) ------------------
+  // A deposit to an existing dataset adds files and never changes its
+  // description, so the form shows the stored one and locks it. The
+  // fields are still sent (the service checks them as before); the
+  // promoter keeps the stored description whatever arrives. What the
+  // researcher had typed is put back if they move to another name.
+  var description = (function () {
+    var TEXTS = ["abstract", "license", "creator", "source_detail", "spatial_note", "notes", "provider_other"];
+    var SELECTS = ["domain", "source_type"];
+    var OPEN = ["version", "coverage_start", "coverage_end"];   // a deposit may still change these
+    var VERSION_HINT = "Two integers, like 3-0.";
+    var saved = null;     // the form as typed, while a stored description is shown
+    var shownFor = null, shownStale = {};   // which dataset's, so a repeat lookup leaves edits alone
+    function boxes(name) { return Array.prototype.slice.call(form.querySelectorAll('input[name="' + name + '"]')); }
+    function hasOption(sel, value) {
+      return Array.prototype.some.call(sel.options, function (o) { return o.value === value; });
+    }
+    function read() {
+      var s = { subject: vals("subject"), domain_extra: vals("domain_extra"),
+                provider: vals("provider"), spatial: vals("spatial") };
+      TEXTS.concat(SELECTS, OPEN).forEach(function (id) { s[id] = $(id).value; });
+      return s;
+    }
+    function write(s) {
+      TEXTS.concat(OPEN).forEach(function (id) { $(id).value = s[id] || ""; });
+      SELECTS.forEach(function (id) { $(id).value = hasOption($(id), s[id] || "") ? (s[id] || "") : ""; });
+      boxes("subject").forEach(function (c) { c.checked = s.subject.indexOf(c.value) >= 0; });
+      boxes("domain_extra").forEach(function (c) { c.checked = s.domain_extra.indexOf(c.value) >= 0; });
+      providerWidget.set(s.provider);
+      placeWidget.set(s.spatial);
+      $("abstract").dispatchEvent(new Event("input", { bubbles: true }));
+      updateSlip();
+    }
+    // The record's values (deposit_logic.defaults_from_record) as a form.
+    // Version and coverage start from the record's and stay editable.
+    function fromRecord(d, typed) {
+      var domain = Array.isArray(d.domain) ? d.domain : (d.domain ? [d.domain] : []);
+      return { abstract: d.abstract, license: d.license, creator: d.creator,
+               source_detail: d.source_detail, spatial_note: d.spatial_note, notes: d.notes,
+               provider_other: "", domain: domain[0], source_type: d.source_type,
+               subject: d.subject || [], domain_extra: domain.slice(1),
+               provider: d.provider || [], spatial: d.spatial || [],
+               version: d.version || typed.version,
+               coverage_start: d.coverage_start || typed.coverage_start,
+               coverage_end: d.coverage_end || typed.coverage_end };
+    }
+    // `open` names the groups left for the researcher because the stored
+    // value cannot be shown (a category no longer in the list).
+    function lock(on, open) {
+      open = open || {};
+      function mark(el, off) { var f = el && el.closest(".field"); if (f) f.classList.toggle("locked", on && !off); }
+      TEXTS.forEach(function (id) { $(id).readOnly = on; mark($(id)); });
+      SELECTS.forEach(function (id) { $(id).disabled = on && !open[id]; mark($(id), open[id]); });
+      boxes("subject").forEach(function (c) { c.disabled = on && !open.subject; mark(c, open.subject); });
+      boxes("domain_extra").forEach(function (c) { c.disabled = on && !open.domain; });
+      providerWidget.lock(on); placeWidget.lock(on);
+      mark($("provider-pills")); mark($("place-pills"));
+    }
+    return {
+      // Show and lock the stored description. Returns what could not be
+      // shown, as {subject: true, domain: true}, for the panel to say.
+      show: function (d, identifier) {
+        if (saved && shownFor === identifier) return shownStale;
+        if (!saved) saved = read();
+        var have = boxes("subject").map(function (c) { return c.value; });
+        var domain = Array.isArray(d.domain) ? d.domain[0] : d.domain;
+        var stale = {
+          subject: !(d.subject || []).length || (d.subject || []).some(function (t) { return have.indexOf(t) < 0; }),
+          domain: !hasOption($("domain"), domain || "") || !domain
+        };
+        write(fromRecord(d, saved));
+        lock(true, stale);
+        if (d.version) {
+          $("version").closest(".field").querySelector(".hint").textContent =
+            "Currently " + d.version + ". Keep it, or raise it only if this is a new version of the dataset.";
+        }
+        shownFor = identifier; shownStale = stale;
+        return stale;
+      },
+      release: function () {
+        if (!saved) return;
+        lock(false);
+        write(saved);
+        saved = null; shownFor = null; shownStale = {};
+        $("version").closest(".field").querySelector(".hint").textContent = VERSION_HINT;
+      },
+      shown: function () { return !!saved; }
+    };
+  })();
+
   // ----- the dataset this deposit lands in (read role only) -------------
   // As the researcher names the dataset, /deposits/lookup says whether it
   // exists, what is in it, a same-named dataset elsewhere in the project,
@@ -443,6 +544,9 @@
       notes.textContent = ""; notes.hidden = true;
       existing.hidden = true; restricted.hidden = true; restrictedNote.hidden = true;
       panel.className = "destination";
+      var stale = {};
+      if (d && d.exists && d.summary && d.defaults && Object.keys(d.defaults).length) stale = description.show(d.defaults, d.identifier);
+      else description.release();
       if (!d) { panel.hidden = true; return; }
       panel.hidden = false;
       var sum = d.summary;
@@ -454,7 +558,8 @@
         text.appendChild(document.createTextNode(", " + sum.files + " file" + (sum.files === 1 ? "" : "s") +
           ", version " + (sum.version || "?") + ", last changed " + (sum.modified || "").slice(0, 10) +
           (sum.depositor ? " by " + sum.depositor : "") + ". Your files will be added to it; a file with the same " +
-          "path replaces the stored one (the previous copy is kept by storage versioning). Nothing is removed."));
+          "path replaces the stored one (the previous copy is kept by storage versioning). Nothing is removed." +
+          (description.shown() ? " Its description is shown below and stays as it is." : "")));
         existing.hidden = false;
       } else if (d.pending && d.pending.length) {
         panel.classList.add("pending");
@@ -462,15 +567,15 @@
         text.textContent = "A deposit to this dataset by " + p.user + " is waiting for promotion (" +
           p.files + " file" + (p.files === 1 ? "" : "s") + "). Your files will be added to the same dataset.";
         existing.hidden = false;
-        $("use-details").hidden = true;
       } else {
         panel.classList.add("new");
         text.textContent = "New dataset: it will be created at " + d.identifier + ".";
         restricted.hidden = false;
         restrictedNote.hidden = val("restricted") !== "yes";
       }
-      $("use-details").hidden = !(d.exists && sum);
       if (!(d.exists || (d.pending && d.pending.length))) confirmBox.checked = false;
+      if (stale.subject) li("Its stored subjects are no longer all in the list: tick the nearest ones below. The stored description stands either way.");
+      if (stale.domain) li("Its stored domain is no longer in the list: choose the nearest below. The stored description stands either way.");
       (d.elsewhere || []).forEach(function (r) {
         li("A dataset called " + r.dataset + " already exists at ", r.identifier)
           .appendChild(document.createTextNode(". Depositing here creates a second, separate dataset."));
@@ -499,37 +604,6 @@
       var n = ev.target && ev.target.name;
       if (n === "strand" || n === "sensitivity" || n === "state") schedule();
       if (n === "restricted") restrictedNote.hidden = val("restricted") !== "yes";
-    });
-    // "Use its details": the record's values, the same ones the
-    // command-line tool offers as defaults.
-    $("use-details").addEventListener("click", function () {
-      if (!dest || !dest.defaults) return;
-      var d = dest.defaults;
-      [["version", "version"], ["abstract", "abstract"], ["license", "license"], ["creator", "creator"],
-       ["coverage_start", "coverage_start"], ["coverage_end", "coverage_end"],
-       ["source_detail", "source_detail"], ["spatial_note", "spatial_note"], ["notes", "notes"]].forEach(function (pair) {
-        if (d[pair[1]] !== undefined && $(pair[0])) $(pair[0]).value = d[pair[1]];
-      });
-      // domain is a list, primary first (r11); the select holds the
-      // primary and the boxes the rest.
-      ["domain", "source_type"].forEach(function (id) {
-        var want = Array.isArray(d[id]) ? d[id][0] : d[id];
-        if (want !== undefined && Array.prototype.some.call($(id).options, function (o) { return o.value === want; })) $(id).value = want;
-      });
-      if (Array.isArray(d.domain)) {
-        form.querySelectorAll('input[name=domain_extra]').forEach(function (c) { c.checked = d.domain.indexOf(c.value) > 0; });
-      }
-      if (Array.isArray(d.provider)) d.provider.forEach(providerWidget.add);
-      if (Array.isArray(d.spatial)) d.spatial.forEach(placeWidget.add);
-      if (d.subject) {
-        form.querySelectorAll('input[name=subject]').forEach(function (c) { c.checked = d.subject.indexOf(c.value) >= 0; });
-      }
-      $("abstract").dispatchEvent(new Event("input", { bubbles: true }));
-      updateSlip();
-      if (d.version) {
-        var hint = $("version").closest(".field").querySelector(".hint");
-        hint.textContent = "Currently " + d.version + ". Keep it, or raise it only if this is a new version of the dataset.";
-      }
     });
     return {
       // What stands in the way of submitting, as a field error, or null.
