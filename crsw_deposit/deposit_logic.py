@@ -272,6 +272,23 @@ def assemble_record(meta: Dict, existing: Optional[Dict],
     return rec, union, added, updated
 
 
+def merged_record_errors(meta: Dict, existing: Optional[Dict],
+                         entries: List[Dict], depositor: str, validate) -> List[str]:
+    """What is wrong with the record a deposit to `existing` would write,
+    found before anything is copied or uploaded (r14). The stored
+    description stands in that record, so a stored record that no
+    longer passes (a subject since retired, say) makes the merged one
+    fail whatever the deposit sent; the caller refuses the deposit whole
+    instead of leaving files in place with no record that lists them.
+    `validate` is the caller's record.validate_record with its own
+    vocabulary: a record in, (errors, warnings) out. Nothing is written."""
+    if not existing:
+        return []
+    rec, _, _, _ = assemble_record(meta, existing, entries, depositor,
+                                   record.utc_now_iso(), dataset_uuid_for(existing))
+    return list(validate(rec)[0])
+
+
 def record_bytes(rec: Dict) -> bytes:
     """The exact bytes a record is stored as: UTF-8, LF only, trailing
     newline. The record's own checksum label is computed from these

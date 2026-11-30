@@ -289,6 +289,21 @@ class TestStoredDescriptionStands(unittest.TestCase):
                          (self.SENT["abstract"], ["kilns"], ["qual"]))
         self.assertFalse(rec.get("license"))
 
+    def test_merged_record_errors_are_found_before_anything_is_written(self):
+        check = lambda rec: record.validate_record(rec, {"forced-labour", "kilns"})
+        # A first deposit has nothing stored to fail.
+        self.assertEqual(deposit_logic.merged_record_errors(
+            self.SENT, None, [entry("b.csv")], "k2", check), [])
+        self.assertEqual(deposit_logic.merged_record_errors(
+            self.SENT, self.stored(), [entry("b.csv")], "k2", check), [])
+        # The stored subject has since left the vocabulary: the deposit's
+        # own subject is valid, and does not rescue it.
+        stale = lambda rec: record.validate_record(rec, {"kilns"})
+        errors = deposit_logic.merged_record_errors(
+            self.SENT, self.stored(), [entry("b.csv")], "k2", stale)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("forced-labour", errors[0])
+
     def test_the_stored_lists_are_copied_not_shared(self):
         stored = self.stored()
         rec = self.again(self.SENT, stored)

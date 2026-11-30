@@ -248,6 +248,18 @@ def check(dep: Deposit, store: DepositStore, cfg: PromoterConfig,
                             dep.prefix))
             else:
                 rep.existing_record = existing
+                # r14: the stored description stands in the merged record,
+                # so a stored record that no longer passes would fail it.
+                # Found here, before promote() copies a single member.
+                for e in deposit_logic.merged_record_errors(
+                        dep.meta, existing, dep.entries, dep.user,
+                        lambda rec: record.validate_record(
+                            rec, vocab_terms, domain_codes,
+                            vocab.activity_codes(vocab_doc) if vocab_doc else None,
+                            provider_slugs=provider_slugs, place_codes=place_codes)):
+                    p.append("merged record invalid: %s (the dataset's stored "
+                             "description stands and must pass first; nothing "
+                             "was copied)" % e)
                 _, added, updated = record.merge_manifest(existing.get("files"),
                                                           dep.entries)
                 rep.warnings.append(

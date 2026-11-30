@@ -1638,6 +1638,38 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TestStoredDescriptionChecked(TestExistingRecordFlow):
+    """r14: a deposit never changes a stored description, so one that no
+    longer passes is reported before any upload, not after."""
+    META = {"strand": "rs2", "project": "csac", "sensitivity": "green",
+            "state": "2_final", "dataset": "sentinel2-imagery", "domain": ["quant"],
+            "version": "3-0", "abstract": "sent " * 60, "subject": ["armed-conflict"],
+            "coverage_start": "1989", "coverage_end": "2025"}
+    ENTRY = [{"path": "new.csv", "checksum_sha256": "cd" * 32, "bytes": 2}]
+
+    def test_a_sound_stored_description_is_no_problem(self):
+        self.assertIsNone(deposit.stored_description_problem(
+            self.META, self._existing(domain=["quant"]), self.ENTRY, self.VOCAB))
+        self.assertIsNone(deposit.stored_description_problem(
+            self.META, None, self.ENTRY, self.VOCAB))
+
+    def test_a_stored_subject_since_retired_is_said_plainly(self):
+        message = deposit.stored_description_problem(
+            self.META, self._existing(domain=["quant"], subject=["civil-war"]),
+            self.ENTRY, self.VOCAB)
+        self.assertIn("nothing was uploaded", message)
+        self.assertIn("civil-war", message)
+        self.assertNotIn("tool problem", message)
+
+    def test_it_is_asked_before_the_dry_run_exit_and_the_uploads(self):
+        import inspect
+        source = inspect.getsource(deposit.main)
+        self.assertLess(source.index("stored_description_problem("),
+                        source.index("--dry-run: nothing was uploaded"))
+        self.assertLess(source.index("stored_description_problem("),
+                        source.index("perform_deposits("))
+
+
 class TestStaleSubjectsDefault(TestExistingRecordFlow):
     """r9 step D: an existing record whose subjects the vocabulary has
     since changed gets the mapped terms as the default."""
