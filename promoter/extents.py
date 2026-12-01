@@ -10,19 +10,20 @@ sites says where they are.
 
 The reading is GDAL's, through two packages that each carry their own
 copy of it: pyogrio for vector files, rasterio for raster files and for
-converting any coordinate system to WGS84. They are imported only when
+converting any coordinate system to WGS84. A shapefile is the exception:
+its box is read from the header of the .shp (`shapefile_extent`), and
+only the conversion is GDAL's. They are imported only when
 a file is read (`gdal`), so the rest of the promoter never needs them,
 and where they are not installed the layer is off, not broken.
 
 What is never done here: guessing. A file that does not say what
 coordinate system it is in is skipped with that reason, and so is one
 whose box does not land on the Earth. Archives are not opened (r13)."""
-import io
 import json
 import math
 import os
+import struct
 import warnings
-import zipfile
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -33,12 +34,16 @@ from crsw_deposit import filetypes, record
 EXTENTS_NAME = "extents.jsonl"
 # Raised when the rules below change in a way that makes an old line
 # wrong: every file is then read again on the next build.
-RULES = 1
+RULES = 2                         # 2: a shapefile is read from its header, whatever its size
 
 VECTOR_TYPES = frozenset(("shp", "gpkg", "geojson", "json", "kml", "gml", "gpx", "fgb"))
 RASTER_TYPES = frozenset(("tif", "tiff"))
-# A shapefile is several files with one stem; GDAL needs them together.
+# A shapefile is several files with one stem. Its box is in the first
+# bytes of the .shp and its coordinate system in the .prj, so those are
+# all that is fetched; a change to any part is still a change.
 SHAPEFILE_PARTS = ("shx", "dbf", "prj", "cpg")
+SHP_HEAD_BYTES = 100
+PRJ_MAX_BYTES = 64 * 1024         # a .prj is a line of text; more than this is not one
 # A .json is looked at because GeoJSON is often named so; one that is
 # not GeoJSON is not a failure and is not reported as one.
 MAYBE_SPATIAL = frozenset(("json",))
@@ -119,8 +124,8 @@ def to_wgs84(crs: Optional[str], bounds: Sequence[float]) -> Tuple[Optional[Box]
 
 
 def vector_extent(data: bytes) -> Tuple[Optional[Box], Optional[str]]:
-    """The box of every layer of a vector file held in memory. A
-    shapefile arrives as a zip of its parts (`shapefile_bytes`)."""
+    """The box of every layer of a vector file held in memory (not a
+    shapefile: `shapefile_extent`)."""
     pyogrio = gdal()[0]
     boxes = []
     reason = NO_FEATURES
@@ -175,14 +180,20 @@ def shapefile_parts(member: str, sizes: Dict[str, int]) -> List[str]:
                   and m.lower()[len(stem):] in SHAPEFILE_PARTS)
 
 
-def shapefile_bytes(parts: Dict[str, bytes]) -> bytes:
-    """A shapefile's parts as one zip in memory, named alike, which is
-    how GDAL takes them without a disk."""
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
-        for member, data in parts.items():
-            z.writestr("s." + filetypes.extension(member), data)
-    return buf.getvalue()
+def shapefile_extent(head: bytes, prj: Optional[bytes]) -> Tuple[Optional[Box], Optional[str]]:
+    """The box a shapefile states in its own header (the first
+    `SHP_HEAD_BYTES` of the .shp: the format puts the box of every shape
+    there, and it is the figure GDAL itself reports), in the coordinate
+    system its .prj names. The shapes are never fetched, so the file's
+    size does not matter."""
+    if len(head) < SHP_HEAD_BYTES or struct.unpack(">i", head[:4])[0] != 9994:
+        return None, NOT_READABLE
+    words = struct.unpack(">i", head[24:28])[0]          # the file's length, in 16-bit words
+    if words * 2 <= SHP_HEAD_BYTES or struct.unpack("<i", head[32:36])[0] == 0:
+        return None, NO_FEATURES
+    bounds = struct.unpack("<4d", head[36:68])           # west, south, east, north
+    crs = (prj or b"").decode("utf-8", "replace").strip()
+    return to_wgs84(crs or None, bounds)
 
 
 @dataclass
@@ -255,10 +266,15 @@ def build(identifier: str, rec: Dict, fetch: Fetch, previous: Optional[Dict],
 
 def _read(what: str, parts: List[str], sizes: Dict[str, int], fetch: Fetch,
           max_file_bytes: int) -> Tuple[Optional[Box], Optional[str]]:
-    """Fetch one spatial file (a shapefile with its parts) and read its
-    box. Nothing over the size cap is fetched whole."""
+    """Fetch one spatial file and read its box. A shapefile and a
+    GeoTIFF say where they are in their opening bytes; any other file is
+    fetched whole, and nothing over the size cap is."""
     member = parts[0]
-    size = sum(sizes[p] for p in parts)
+    if filetypes.extension(member) == "shp":
+        prj = [p for p in parts[1:] if filetypes.extension(p) == "prj"
+               and 0 < sizes[p] <= PRJ_MAX_BYTES]
+        return shapefile_extent(fetch(member, SHP_HEAD_BYTES), fetch(prj[0]) if prj else None)
+    size = sizes[member]
     if what == "raster":
         if sizes[member] > RASTER_HEAD_BYTES:
             box, why = raster_extent(fetch(member, RASTER_HEAD_BYTES))
@@ -269,11 +285,7 @@ def _read(what: str, parts: List[str], sizes: Dict[str, int], fetch: Fetch,
         return raster_extent(fetch(member))
     if size > max_file_bytes:
         return None, TOO_LARGE
-    if len(parts) > 1 or filetypes.extension(member) == "shp":
-        data = shapefile_bytes({p: fetch(p) for p in parts})
-    else:
-        data = fetch(member)
-    box, why = vector_extent(data)
+    box, why = vector_extent(fetch(member))
     if why == NOT_READABLE and filetypes.extension(member) in MAYBE_SPATIAL:
         why = NOT_SPATIAL
     return box, why

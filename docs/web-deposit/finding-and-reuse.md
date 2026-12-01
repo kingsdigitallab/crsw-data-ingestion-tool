@@ -573,8 +573,8 @@ bounding box, in latitude and longitude (WGS84), shown on its page as
 finding; the box says more exactly where the files are.
 
 **Worked out, not typed.** The promoter reads the box from the files
-themselves with GDAL (`promoter/extents.py`): shapefiles (with their
-`.shx`, `.dbf` and `.prj`), GeoPackage, GeoJSON, KML, GML, GPX,
+themselves with GDAL (`promoter/extents.py`): shapefiles (the `.shp`
+with the `.prj` beside it), GeoPackage, GeoJSON, KML, GML, GPX,
 FlatGeobuf, and GeoTIFF. Whatever coordinate system a file is in, the
 box is converted to WGS84 and rounded to four decimal places (about 11
 metres). The dataset's box is the smallest that holds the boxes of all
@@ -583,7 +583,8 @@ its files.
 **Never guessed.** A file that does not say what coordinate system it is
 in is skipped ("no coordinate system"). So is one with nothing in it
 ("no features"), one GDAL cannot read ("not readable"), a vector file
-over the size cap ("too large"), and one whose box does not land on the
+other than a shapefile over the size cap ("too large"), and one whose
+box does not land on the
 Earth, which means its coordinate system is mislabelled. Archives are
 not opened. Each file's result or reason is kept on the dataset's line.
 
@@ -602,9 +603,20 @@ how datasets from before the layer, and ones deposited with the
 command-line tool, get a box. A file whose checksum has not changed is
 not read again. A GeoTIFF is read from its first megabyte.
 
+**What is fetched (2 December 2026).** A shapefile states the box of
+all its shapes in the first 100 bytes of the `.shp`, and its coordinate
+system in the `.prj`; those two pieces are all the promoter fetches, so
+a shapefile of any size gets a box (v0.25.0 fetched every part whole
+and skipped a set over the cap: an 800 MB county file got none). The
+header's box is the figure GDAL itself reports for a shapefile. A `.shp`
+with no `.prj` is still "no coordinate system". The other vector types
+(GeoPackage, GeoJSON, KML, GML, GPX, FlatGeobuf) are fetched whole into
+memory, there being no disk to work on, and so keep the cap.
+
 **The switches.** `PROMOTER_EXTENTS` (off by default);
 `PROMOTER_EXTENT_SENSITIVITIES` (green by default);
-`PROMOTER_EXTENTS_MAX_FILE_BYTES` (200 MB). The sensitivity list is
+`PROMOTER_EXTENTS_MAX_FILE_BYTES` (200 MB; not shapefiles or GeoTIFFs).
+The sensitivity list is
 there because a dataset's description is listed for every member, and a
 tight box around sensitive sites says where they are. A dataset taken
 off the list loses its box at the next `promoter extents`.
