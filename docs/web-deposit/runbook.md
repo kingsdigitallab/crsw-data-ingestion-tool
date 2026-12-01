@@ -374,7 +374,7 @@ $P extents [--dataset ID | --strand rsN] [--dry-run] --env-file /dev/null   # bo
 
 **Bounding boxes and the map.** Off until `PROMOTER_EXTENTS=1` is in the
 internal VM's settings; then run `$P extents` once for what is already in
-the store (try `--dry-run` first: it reads and writes nothing). A dataset
+the store (try `--dry-run` first: it reads the files and writes nothing). A dataset
 with a box shows its Extent, each spatial file's own box, and a "Show map"
 button on its page. The map's background comes from `tiles.openfreemap.org`
 and is fetched by the viewer's browser only when the button is pressed; the
