@@ -276,7 +276,7 @@ class TestPromoterExtents(PromoterBase):
         line = self.lines()[DEST]
         self.assertEqual(line["bbox"], KINGSTON_BOX)
         self.assertEqual([f["member"] for f in line["files"]], ["points.geojson"])
-        written = [x for x in out if x.get("action") == "extents_written"]
+        written = [x for x in out if x.get("action") == "extents_read"]
         self.assertEqual((written[0]["identifier"], written[0]["located"]), (DEST, 1))
         self.assertEqual(self.index()[DEST]["bbox"], KINGSTON_BOX)
         import pyarrow.parquet as pq
@@ -322,7 +322,7 @@ class TestPromoterExtents(PromoterBase):
         code, out = self.cli(["extents", "--dry-run"], env=self.ON)
         self.assertEqual(code, 0)
         self.assertEqual(self.keys_under("index/extents"), [])
-        self.assertIn("extents_written", self.actions(out))
+        self.assertIn("extents_read", self.actions(out))
         code, out = self.cli(["extents"], env=self.ON)
         self.assertEqual(self.index()[DEST]["bbox"], KINGSTON_BOX)
         done = out[-1]

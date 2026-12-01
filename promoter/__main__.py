@@ -275,7 +275,7 @@ def _refresh_extent(cfg, client, lines, prefix, rec, emit) -> Optional[bool]:
         emit("extents_failed", prefix=prefix, error=str(e))
         return None
     if s.spatial:
-        emit("extents_written", **s.as_dict())
+        emit("extents_read", **s.as_dict())
     return lines.get(prefix) is not before
 
 
@@ -861,7 +861,7 @@ def cmd_extents(args) -> int:
 
     def emit(action, **detail):
         _print_line(action, **detail)
-        if action == "extents_written":
+        if action == "extents_read":
             totals["datasets"] += 1
             totals["located"] += 1 if detail.get("bbox") else 0
             totals["files_read"] += detail.get("read", 0)
