@@ -44,6 +44,26 @@ PER_CHOICES = (10, 25, 50)   # projects a page on the find page
 PER_DEFAULT = 10
 
 
+def many(value) -> List[str]:
+    """A filter's values as a list: one string, several, or none. Blank
+    entries (a form's "any") are dropped, so an empty list means the
+    filter is not in use."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    return [v.strip() for v in value if isinstance(v, str) and v.strip()]
+
+
+def either(values: Sequence[str]) -> str:
+    """"a", "a or b", "a, b or c": how the count line names the values
+    of one filter, any of which a dataset may match."""
+    values = list(values)
+    if len(values) <= 1:
+        return "".join(values)
+    return ", ".join(values[:-1]) + " or " + values[-1]
+
+
 def _last_sunday(year: int, month: int) -> datetime.datetime:
     """01:00 UTC on the last Sunday of the month: when UK clocks change."""
     day = datetime.datetime(year, month, 31, 1, 0)
@@ -359,31 +379,43 @@ class Catalogue:
             log.warning("extents unusable at %s: %s", self._extents_key, e)
             self._extents, self._extents_etag = {}, None
 
-    def search(self, q: Optional[str] = None, strand: Optional[str] = None,
-               state: Optional[str] = None, sensitivity: Optional[str] = None,
-               subject: Optional[str] = None, project: Optional[str] = None,
-               limit: Optional[int] = None, place: Optional[str] = None,
-               filetype: Optional[str] = None) -> List[Dict]:
-        """Case-insensitive substring match over the descriptive fields;
+    def search(self, q: Optional[str] = None, strand=None, state=None,
+               sensitivity=None, subject=None, project=None,
+               limit: Optional[int] = None, place=None, filetype=None,
+               domain=None) -> List[Dict]:
+        """Case-insensitive substring match over the descriptive fields,
+        and the filters. Each filter takes one value or several (`many`):
+        a dataset passes a filter when it matches ANY of its values, and
+        is listed when it passes EVERY filter in use.
         `subject` follows the vocabulary (`expand`: the term and every
         term under it, or a retired term's successors); `place` follows
         the places hierarchy (`expand_place`: the place, what contains it
         and what it contains); `filetype` is an extension, with or
         without its dot, that at least one of the dataset's files has;
-        the other arguments are exact filters. Newest modified first."""
+        `domain` is any of the dataset's domains, not only its primary;
+        the other filters are exact. Newest modified first."""
         needle = (q or "").strip().lower()
-        ext = (filetype or "").strip().lstrip(".").lower()
-        wanted = set(self.expand(subject)[0]) if subject else None
-        wanted_places = set(self.expand_place(place)[0]) if place else None
+        strands, states = set(many(strand)), set(many(state))
+        sensitivities, projects = set(many(sensitivity)), set(many(project))
+        domains = set(many(domain))
+        exts = {e.lstrip(".").lower() for e in many(filetype)}
+        subjects, places = many(subject), many(place)
+        wanted = ({s for one in subjects for s in self.expand(one)[0]}
+                  if subjects else None)
+        wanted_places = ({c for one in places for c in self.expand_place(one)[0]}
+                         if places else None)
         out = []
         for r in self.rows():
-            if strand and r.get("strand") != strand:
+            if strands and r.get("strand") not in strands:
                 continue
-            if state and r.get("state") != state:
+            if states and r.get("state") not in states:
                 continue
-            if sensitivity and r.get("sensitivity") != sensitivity:
+            if sensitivities and r.get("sensitivity") not in sensitivities:
                 continue
-            if project and r.get("project") != project:
+            if projects and r.get("project") not in projects:
+                continue
+            if domains and not domains.intersection(
+                    r.get("domains") or ([r["domain"]] if r.get("domain") else [])):
                 continue
             if wanted is not None and not wanted.intersection(r.get("subject") or []):
                 continue
@@ -392,7 +424,7 @@ class Catalogue:
                 continue
             # A row from an index written before the column existed has
             # no extensions and matches no file type.
-            if ext and ext not in (r.get("extensions") or []):
+            if exts and not exts.intersection(r.get("extensions") or []):
                 continue
             if needle:
                 hay = " ".join(str(r.get(f) or "") for f in SEARCH_FIELDS)
