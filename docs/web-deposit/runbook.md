@@ -128,7 +128,7 @@ Until the internal VM exists, the web VM can run alone. Finalised deposits wait 
 
 ## 4. Routine operations
 
-- **Upgrade**: `git fetch --tags && git checkout <new tag>`, `export CRSW_VERSION=$(git describe --tags)` (the tag the image reports in the page header, `/health` and the promoter's `start` line; without it the image says `unknown`), then `docker compose -f deploy/compose.yaml up -d --build` on the web VM and `--profile internal build promoter` on the internal VM. Both must run the same tag. The header's release string is the check that the deploy took.
+- **Upgrade**: `git fetch --tags && git checkout <new tag>`, `export CRSW_VERSION=$(git describe --tags)` (the tag the image reports in the page header, `/health` and the promoter's `start` line; without it the image says `unknown`), then `docker compose -f deploy/compose.yaml up -d --build` on the web VM and `--profile internal build promoter` on the internal VM. Both must run the same tag. The header's release string is the check that the deploy took. **When the release changes `deploy/nginx.conf`** (the release note says so), `up -d --build` is not enough on the web VM: the file is mounted on its own, `git checkout` replaces it, and the running nginx keeps the old copy. Use `docker compose -f deploy/compose.yaml up -d --build --force-recreate nginx`, then check with `docker compose -f deploy/compose.yaml exec nginx grep -c openfreemap /etc/nginx/nginx.conf` (or any word new in that release; `0` means the old copy is still running). The header's release string does not show this.
 - **Roll back**: check out the previous tag and rebuild; images are reproducible from the tag.
 - **Disk**: after an upgrade run `docker system prune -f` to drop the old image layers. Logs are rotated by compose; `docker system df` shows what Docker holds.
 - **Vocabulary change merged**: the web service re-fetches the vocabulary every `CRSW_VOCAB_REFRESH_SECONDS` (default 600), so a merged change is in the form within ten minutes; `docker compose -f deploy/compose.yaml restart deposit-web` makes it immediate. `GET /vocabulary` shows the version, source and load time the service is using.
@@ -369,7 +369,19 @@ $P datasets --strand rs2 --json --env-file /dev/null
 $P index --env-file /dev/null                          # rebuild the index by hand (see below)
 $P index --embed --env-file /dev/null                  # ... and the embeddings behind meaning-based search
 $P passages [--dataset ID | --strand rsN] --env-file /dev/null   # passages of every text-bearing file (PROMOTER_PASSAGES=1)
+$P extents [--dataset ID | --strand rsN] [--dry-run] --env-file /dev/null   # bounding boxes of spatial datasets, and the index that shows them (PROMOTER_EXTENTS=1)
 ```
+
+**Bounding boxes and the map.** Off until `PROMOTER_EXTENTS=1` is in the
+internal VM's settings; then run `$P extents` once for what is already in
+the store (try `--dry-run` first: it reads and writes nothing). A dataset
+with a box shows its Extent, each spatial file's own box, and a "Show map"
+button on its page. The map's background comes from `tiles.openfreemap.org`
+and is fetched by the viewer's browser only when the button is pressed; the
+web VM's nginx names that one host in its Content-Security-Policy, so the
+release that brings the map needs `up -d --build --force-recreate nginx`.
+If the map stays blank, the proxy in front or the viewer's network is
+blocking that host; the table of boxes is unaffected.
 
 **The index.** After any real run that promoted or rewrote a record, the
 promoter rewrites `index/datasets.jsonl` and `index/datasets.parquet`

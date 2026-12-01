@@ -68,6 +68,15 @@ class PromoterConfig:
     passage_words: int = 150
     passage_overlap: int = 30
 
+    # The bounding box of a dataset's spatial files (promoter/extents.py):
+    # off unless PROMOTER_EXTENTS=1, and then only for the sensitivities
+    # listed, because a tight box says where sensitive sites are. A
+    # vector file over the size cap is skipped; a GeoTIFF is read from
+    # its opening bytes whatever its size.
+    extents: bool = False
+    extent_sensitivities: Tuple[str, ...] = ("green",)
+    extents_max_file_bytes: int = 200 * 1024 * 1024
+
     @property
     def llm_enabled(self) -> bool:
         return bool(self.llm_base_url and self.llm_api_key)
@@ -75,6 +84,10 @@ class PromoterConfig:
     @property
     def embed_enabled(self) -> bool:
         return self.llm_enabled and bool(self.llm_embed_model)
+
+    @property
+    def extents_enabled(self) -> bool:
+        return self.extents and bool(self.index_prefix)
 
     @property
     def passages_enabled(self) -> bool:
@@ -125,6 +138,14 @@ class PromoterConfig:
         if bad:
             raise ConfigError("%sLLM_SENSITIVITIES may only name %s, got %r"
                               % (ENV_PREFIX, "/".join(keys.SENSITIVITIES), ", ".join(bad)))
+        extent_sens = tuple(
+            s.strip() for s in (env.get(ENV_PREFIX + "EXTENT_SENSITIVITIES") or "green").split(",")
+            if s.strip())
+        bad = [s for s in extent_sens if s not in keys.SENSITIVITIES]
+        if bad:
+            raise ConfigError("%sEXTENT_SENSITIVITIES may only name %s, got %r"
+                              % (ENV_PREFIX, "/".join(keys.SENSITIVITIES), ", ".join(bad)))
+        extent_max = opt_int("EXTENTS_MAX_FILE_BYTES")
         dims = opt_int("LLM_EMBED_DIMS")
         max_file = opt_int("PASSAGES_MAX_FILE_BYTES")
         max_passages = opt_int("PASSAGES_MAX_PER_DATASET")
@@ -170,6 +191,10 @@ class PromoterConfig:
                 (env.get(ENV_PREFIX + "PASSAGES_EXCLUDE") or "").split(",") if p.strip()),
             passage_words=words,
             passage_overlap=overlap,
+            extents=(env.get(ENV_PREFIX + "EXTENTS") or "").strip() == "1",
+            extent_sensitivities=extent_sens,
+            extents_max_file_bytes=(cls.extents_max_file_bytes if extent_max is None
+                                    else extent_max),
         )
 
     def user_may_deposit_to(self, user: str, strand: str) -> bool:

@@ -27,40 +27,51 @@
         <label for="q">Search</label>
         <input id="q" name="q" type="search" value="{{ q }}" placeholder="dataset, project, words from the abstract, a person">
       </div>
-      <div class="grid three">
-        <div class="field">
-          <label for="strand">Strand</label>
-          <select id="strand" name="strand"><option value="">any</option>{% for s in strands %}<option value="{{ s }}"{% if s == strand %} selected{% endif %}>{{ s }}</option>{% endfor %}</select>
-        </div>
-        <div class="field">
-          <label for="state">State</label>
-          <select id="state" name="state"><option value="">any</option>{% for s in states %}<option value="{{ s }}"{% if s == state %} selected{% endif %}>{{ s }}</option>{% endfor %}</select>
-        </div>
-        <div class="field">
-          <label for="sensitivity">Sensitivity</label>
-          <select id="sensitivity" name="sensitivity"><option value="">any</option>{% for s in sensitivities %}<option value="{{ s }}"{% if s == sensitivity %} selected{% endif %}>{{ s }}</option>{% endfor %}</select>
-        </div>
-        <div class="field">
-          <label for="subject">Subject</label>
-          <select id="subject" name="subject"><option value="">any</option>{% for facet, terms in subject_groups %}<optgroup label="{{ facet }}">{% for t in terms %}<option value="{{ t.slug }}"{% if t.slug == subject %} selected{% endif %}>{{ t.pad }}{{ t.label }} ({{ t.slug }})</option>{% endfor %}</optgroup>{% endfor %}</select>
-        </div>
-        <div class="field">
-          <label for="place">Place</label>
-          <select id="place" name="place"><option value="">any</option>{% for group, options in place_groups %}<optgroup label="{{ group }}">{% for p in options %}<option value="{{ p.code }}"{% if p.code == place %} selected{% endif %}>{{ p.pad }}{{ p.label }} ({{ p.code }})</option>{% endfor %}</optgroup>{% endfor %}</select>
-        </div>
+      {# Every filter takes several values: a dataset matching any ticked value of
+         a filter is shown, and it must pass every filter in use. Tick boxes in
+         a plain GET form, so the page needs no script. #}
+      {% macro chosen(values) %}<span class="chosen">{% if values %}{{ values[:3]|join(", ") }}{% if values|length > 3 %} +{{ values|length - 3 }}{% endif %}{% else %}any{% endif %}</span>{% endmacro %}
+      <div class="grid three filters">
+        <fieldset class="field">
+          <legend>Strand</legend>
+          <div class="choices">{% for s in strands %}<label><input type="checkbox" name="strand" value="{{ s }}"{% if s in strand %} checked{% endif %}> {{ s }}</label>{% endfor %}</div>
+        </fieldset>
+        <fieldset class="field">
+          <legend>State</legend>
+          <div class="choices">{% for s in states %}<label><input type="checkbox" name="state" value="{{ s }}"{% if s in state %} checked{% endif %}> {{ s }}</label>{% endfor %}</div>
+        </fieldset>
+        <fieldset class="field">
+          <legend>Sensitivity</legend>
+          <div class="choices">{% for s in sensitivities %}<label><input type="checkbox" name="sensitivity" value="{{ s }}"{% if s in sensitivity %} checked{% endif %}> {{ s }}</label>{% endfor %}</div>
+        </fieldset>
+      </div>
+      <div class="grid two filters">
+        <details class="multi" id="domain"{% if domain %} open{% endif %}>
+          <summary>Domain {{ chosen(domain) }}</summary>
+          <div class="options">{% for d in domains %}<label><input type="checkbox" name="domain" value="{{ d.code }}"{% if d.code in domain %} checked{% endif %}> {% if d.label %}{{ d.label }} ({{ d.code }}){% else %}{{ d.code }}{% endif %}</label>{% endfor %}</div>
+        </details>
+        <details class="multi" id="subject"{% if subject %} open{% endif %}>
+          <summary>Subject {{ chosen(subject) }}</summary>
+          <div class="options"><p class="note">Ticking a term also finds datasets tagged with the terms indented under it.</p>{% for facet, terms in subject_groups %}<h3>{{ facet }}</h3>{% for t in terms %}<label class="depth-{{ t.depth }}"><input type="checkbox" name="subject" value="{{ t.slug }}"{% if t.slug in subject %} checked{% endif %}> {{ t.label }} ({{ t.slug }})</label>{% endfor %}{% endfor %}</div>
+        </details>
+        <details class="multi" id="place"{% if place %} open{% endif %}>
+          <summary>Place {{ chosen(place) }}</summary>
+          <div class="options"><p class="note">Ticking a place also finds datasets tagged with the places inside it, and with the regions that contain it.</p>{% for group, options in place_groups %}<h3>{{ group }}</h3>{% for p in options %}<label class="depth-{{ [p.depth - 1, 0]|max }}"><input type="checkbox" name="place" value="{{ p.code }}"{% if p.code in place %} checked{% endif %}> {{ p.label }} ({{ p.code }})</label>{% endfor %}{% endfor %}</div>
+        </details>
         {# Hidden until the index carries file types (one `promoter index` after the upgrade). #}
         {% if filetypes %}
-        <div class="field">
-          <label for="filetype">File type</label>
-          <select id="filetype" name="filetype"><option value="">any</option>{% for e in filetypes %}<option value="{{ e }}"{% if e == filetype %} selected{% endif %}>.{{ e }}</option>{% endfor %}</select>
-        </div>
+        <details class="multi" id="filetype"{% if filetype %} open{% endif %}>
+          <summary>File type {{ chosen(filetype) }}</summary>
+          <div class="options">{% for e in filetypes %}<label><input type="checkbox" name="filetype" value="{{ e }}"{% if e in filetype %} checked{% endif %}> .{{ e }}</label>{% endfor %}</div>
+        </details>
         {% endif %}
       </div>
+      <p class="hint">Tick as many as you like. Within one filter a dataset matching any ticked value is shown; across filters it must match them all.</p>
       <div class="actions"><button class="primary" type="submit">Search</button> <a href="/datasets">Clear</a></div>
     </form>
 
-    {% if subject_notice %}<p class="notice">{{ subject_notice }}</p>{% endif %}
-    <p class="count">{{ counted }} in {{ n_projects }} project{% if n_projects != 1 %}s{% endif %}{% if subject_filter and subject_filter.narrower %} with subject {{ subject_filter.asked }} (and {{ subject_filter.narrower }} narrower term{% if subject_filter.narrower != 1 %}s{% endif %}){% endif %}{% if place_filter %} covering {{ place_filter.label }}{% if place_filter.how == "hierarchy" %} (or a place containing or inside it){% endif %}{% endif %}{% if filetype %} holding .{{ filetype }} files{% endif %}</p>
+    {% for n in subject_notices %}<p class="notice">{{ n }}</p>{% endfor %}
+    <p class="count">{{ counted }} in {{ n_projects }} project{% if n_projects != 1 %}s{% endif %}{{ filter_words }}</p>
     {% if results %}
     <div class="projects">
     {% for g in groups %}

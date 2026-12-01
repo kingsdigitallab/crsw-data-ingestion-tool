@@ -32,6 +32,7 @@
       {% if rec.provider %}<dt>Provider</dt><dd>{% for p in rec.provider %}{% set entry = providers.get(p) %}{% if entry and entry.url %}<a href="{{ entry.url }}" rel="noopener">{{ entry.name }}</a> <code>{{ p }}</code>{% elif entry %}{{ entry.name }} <code>{{ p }}</code>{% else %}<code>{{ p }}</code>{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
       {% if rec.spatial %}<dt>Places</dt><dd>{% for c in rec.spatial %}<a href="/datasets?place={{ c }}">{{ place_labels.get(c, c) }}</a> <code>{{ c }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
       {% if rec.spatial_note %}<dt>Place note</dt><dd>{{ rec.spatial_note }}</dd>{% endif %}
+      {% if extent %}<dt>Extent</dt><dd>{{ extent }} (worked out from the files)</dd>{% endif %}
       {% if rec.notes %}<dt>Notes</dt><dd>{{ rec.notes }}</dd>{% endif %}
       <dt>Deposited</dt><dd>{{ rec.created|uk_time }} by {{ rec.depositors|join(", ") }}; last changed {{ rec.modified|uk_time }} (UK time)</dd>
       <dt>Dataset UUID</dt><dd><code>{{ rec.dataset_uuid }}</code></dd>
@@ -56,6 +57,19 @@
       </ul></dd>
       {% endif %}
     </dl>
+    {% if extent_files %}
+    <section class="extent">
+      <h2>Where the files are</h2>
+      <p class="hint">The area each spatial file covers, worked out from the file itself.</p>
+      <table class="files">
+        <thead><tr><th>File</th><th>Extent</th></tr></thead>
+        <tbody>{% for f in extent_files %}<tr><td><code>{{ f.member }}</code></td><td>{{ f.words }}</td></tr>{% endfor %}</tbody>
+      </table>
+      {# Nothing outside this service is asked for until the button is pressed. #}
+      <p class="map-ask"><button type="button" id="show-map" hidden>Show map</button> <span class="hint">The map's background comes from OpenFreeMap, a service outside KCL. Showing the map sends it your network address and the area you look at, and nothing else. <a href="/privacy">Privacy</a></span></p>
+      <div id="extent-map" data-boxes="{{ extent_boxes }}" data-style="{{ map_style }}" hidden></div>
+    </section>
+    {% endif %}
 
     <h2>Files</h2>
     {% if refusal %}<p class="notice">{{ refusal }}</p>{% endif %}
@@ -82,5 +96,6 @@
   </article>
 </main>
 {% if previews and not refusal %}<script src="/static/dataset.js" defer></script>
+{% endif %}{% if extent_files %}<script src="/static/extent.js" defer></script>
 {% endif %}</body>
 </html>

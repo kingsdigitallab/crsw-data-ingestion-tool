@@ -36,11 +36,32 @@ log = logging.getLogger("crsw.catalogue")
 
 INDEX_NAME = "datasets.jsonl"
 EMBEDDINGS_NAME = "embeddings.parquet"
+EXTENTS_NAME = "extents.jsonl"      # promoter/extents.py writes it beside the index
 SEARCH_FIELDS = ("identifier", "dataset", "project", "abstract", "creator",
                  "source_detail", "depositor")
 RERANK_TOP = 20          # how many candidates the reranker reads
 PER_CHOICES = (10, 25, 50)   # projects a page on the find page
 PER_DEFAULT = 10
+
+
+def many(value) -> List[str]:
+    """A filter's values as a list: one string, several, or none. Blank
+    entries (a form's "any") are dropped, so an empty list means the
+    filter is not in use."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    return [v.strip() for v in value if isinstance(v, str) and v.strip()]
+
+
+def either(values: Sequence[str]) -> str:
+    """"a", "a or b", "a, b or c": how the count line names the values
+    of one filter, any of which a dataset may match."""
+    values = list(values)
+    if len(values) <= 1:
+        return "".join(values)
+    return ", ".join(values[:-1]) + " or " + values[-1]
 
 
 def _last_sunday(year: int, month: int) -> datetime.datetime:
@@ -100,6 +121,24 @@ def fold_datasets(rows: Sequence[Dict]) -> List[Dict]:
     return list(by_name.values())
 
 
+def extent_words(bbox) -> Optional[str]:
+    """An index row's `bbox` (west, south, east, north in WGS84, from
+    the promoter's extents layer) as the dataset page says it:
+    "17.97°N to 18.02°N, 76.8°W to 76.75°W". None when there is no box
+    or it is not four numbers."""
+    if not isinstance(bbox, (list, tuple)) or len(bbox) != 4 or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) for v in bbox):
+        return None
+
+    def degrees(value, positive, negative):
+        number = ("%.4f" % abs(value)).rstrip("0").rstrip(".")
+        return "%s°%s" % (number, positive if value >= 0 else negative)
+
+    west, south, east, north = bbox
+    return "%s to %s, %s to %s" % (degrees(south, "N", "S"), degrees(north, "N", "S"),
+                                   degrees(west, "E", "W"), degrees(east, "E", "W"))
+
+
 def counted(datasets: Sequence[Dict]) -> str:
     """How many datasets a folded list holds, in words: "2 datasets",
     "1 dataset in 2 states", or "2 datasets, 3 records" when names and
@@ -152,6 +191,13 @@ class Catalogue:
         self._bucket = bucket
         self._index_key = index_prefix.strip("/") + "/" + INDEX_NAME
         self._embed_key = index_prefix.strip("/") + "/" + EMBEDDINGS_NAME
+        # The promoter's bounding boxes, file by file (promoter/extents.py):
+        # read only when a dataset page with a box asks, then kept like
+        # the index is.
+        self._extents_key = index_prefix.strip("/") + "/" + EXTENTS_NAME
+        self._extents: Dict[str, List[Dict]] = {}
+        self._extents_etag: Optional[str] = None
+        self._extents_at: Optional[float] = None
         self.refresh_seconds = refresh_seconds
         self._clock = clock
         # The vocabulary of the moment (the app's cache), asked for at
@@ -290,31 +336,86 @@ class Catalogue:
                 return r
         return None
 
-    def search(self, q: Optional[str] = None, strand: Optional[str] = None,
-               state: Optional[str] = None, sensitivity: Optional[str] = None,
-               subject: Optional[str] = None, project: Optional[str] = None,
-               limit: Optional[int] = None, place: Optional[str] = None,
-               filetype: Optional[str] = None) -> List[Dict]:
-        """Case-insensitive substring match over the descriptive fields;
+    def extent_files(self, identifier: str) -> List[Dict]:
+        """[{member, bbox}] for the dataset's spatial files that gave a
+        box, from the promoter's extents file. Empty unless the index
+        row carries the dataset's own box: the promoter sets that only
+        for the sensitivities it is allowed to locate, and this follows
+        it rather than deciding again."""
+        if extent_words((self.get(identifier) or {}).get("bbox")) is None:
+            return []
+        self._load_extents()
+        return self._extents.get(identifier, [])
+
+    def _load_extents(self) -> None:
+        now = self._clock()
+        if self._extents_at is not None and not (
+                self.refresh_seconds > 0 and now - self._extents_at >= self.refresh_seconds):
+            return
+        self._extents_at = now
+        try:
+            got = self._fetch(self._extents_key, self._extents_etag)
+            if got is None:                       # unchanged
+                return
+            body, etag = got
+            found: Dict[str, List[Dict]] = {}
+            for line in body.decode("utf-8").splitlines():
+                if not line.strip():
+                    continue
+                entry = json.loads(line)
+                files = [{"member": f["member"], "bbox": f["bbox"]}
+                         for f in entry.get("files") or []
+                         if isinstance(f, dict) and isinstance(f.get("member"), str)
+                         and extent_words(f.get("bbox")) is not None]
+                if entry.get("identifier") and files:
+                    found[entry["identifier"]] = files
+            self._extents, self._extents_etag = found, etag
+        except ClientError as e:
+            code = e.response.get("Error", {}).get("Code", "")
+            if code not in ("NoSuchKey", "404", "NotFound"):
+                log.warning("extents unreadable at %s: %s", self._extents_key, e)
+            self._extents, self._extents_etag = {}, None
+        except Exception as e:                    # a damaged line
+            log.warning("extents unusable at %s: %s", self._extents_key, e)
+            self._extents, self._extents_etag = {}, None
+
+    def search(self, q: Optional[str] = None, strand=None, state=None,
+               sensitivity=None, subject=None, project=None,
+               limit: Optional[int] = None, place=None, filetype=None,
+               domain=None) -> List[Dict]:
+        """Case-insensitive substring match over the descriptive fields,
+        and the filters. Each filter takes one value or several (`many`):
+        a dataset passes a filter when it matches ANY of its values, and
+        is listed when it passes EVERY filter in use.
         `subject` follows the vocabulary (`expand`: the term and every
         term under it, or a retired term's successors); `place` follows
         the places hierarchy (`expand_place`: the place, what contains it
         and what it contains); `filetype` is an extension, with or
         without its dot, that at least one of the dataset's files has;
-        the other arguments are exact filters. Newest modified first."""
+        `domain` is any of the dataset's domains, not only its primary;
+        the other filters are exact. Newest modified first."""
         needle = (q or "").strip().lower()
-        ext = (filetype or "").strip().lstrip(".").lower()
-        wanted = set(self.expand(subject)[0]) if subject else None
-        wanted_places = set(self.expand_place(place)[0]) if place else None
+        strands, states = set(many(strand)), set(many(state))
+        sensitivities, projects = set(many(sensitivity)), set(many(project))
+        domains = set(many(domain))
+        exts = {e.lstrip(".").lower() for e in many(filetype)}
+        subjects, places = many(subject), many(place)
+        wanted = ({s for one in subjects for s in self.expand(one)[0]}
+                  if subjects else None)
+        wanted_places = ({c for one in places for c in self.expand_place(one)[0]}
+                         if places else None)
         out = []
         for r in self.rows():
-            if strand and r.get("strand") != strand:
+            if strands and r.get("strand") not in strands:
                 continue
-            if state and r.get("state") != state:
+            if states and r.get("state") not in states:
                 continue
-            if sensitivity and r.get("sensitivity") != sensitivity:
+            if sensitivities and r.get("sensitivity") not in sensitivities:
                 continue
-            if project and r.get("project") != project:
+            if projects and r.get("project") not in projects:
+                continue
+            if domains and not domains.intersection(
+                    r.get("domains") or ([r["domain"]] if r.get("domain") else [])):
                 continue
             if wanted is not None and not wanted.intersection(r.get("subject") or []):
                 continue
@@ -323,7 +424,7 @@ class Catalogue:
                 continue
             # A row from an index written before the column existed has
             # no extensions and matches no file type.
-            if ext and ext not in (r.get("extensions") or []):
+            if exts and not exts.intersection(r.get("extensions") or []):
                 continue
             if needle:
                 hay = " ".join(str(r.get(f) or "") for f in SEARCH_FIELDS)

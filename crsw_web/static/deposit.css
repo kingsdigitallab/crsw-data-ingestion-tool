@@ -64,6 +64,19 @@ ol.hits mark, .hint mark { background: #fff3b0; color: inherit; padding: 0 .12em
 ol.hits mark.phrase, ol.hits mark.words, .hint mark.phrase { background: #d9efd3; }
 ol.hits b, .hint b { font-weight: 600; }
 .search .actions { margin-top: .5rem; }
+.search .filters { margin-bottom: .9rem; }
+.search fieldset.field > legend { font-weight: 600; margin-bottom: .35rem; padding: 0; }
+details.multi { border: 1px solid var(--rule); background: var(--surface); align-self: start; }
+details.multi > summary { cursor: pointer; padding: .45rem .6rem; font-weight: 600; }
+details.multi .chosen { font-weight: 400; color: var(--muted); margin-left: .3rem; }
+details.multi .options { max-height: 18rem; overflow: auto; padding: .2rem .6rem .6rem; border-top: 1px solid var(--rule); }
+details.multi .options label { display: block; padding: .12rem 0 .12rem 1.5rem; text-indent: -1.5rem; }
+details.multi .options label.depth-1 { margin-left: 1.25rem; }
+details.multi .options label.depth-2 { margin-left: 2.5rem; }
+details.multi .options label.depth-3 { margin-left: 3.75rem; }
+details.multi .options label.depth-4 { margin-left: 5rem; }
+details.multi .options .note { font-size: .88rem; color: var(--muted); margin: .4rem 0 0; }
+details.multi .options h3 { font-size: .85rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: .6rem 0 .2rem; }
 .count { color: var(--muted); font-family: var(--serif); }
 .results td:first-child a { font-weight: 600; }
 .results td.shared { font-weight: 600; vertical-align: top; }
@@ -255,3 +268,10 @@ code.sha { color: var(--muted); }
 .strand-status { margin: 0 0 .8rem; padding: .35rem .6rem; border-left: 3px solid var(--rule); background: var(--surface); }
 .strand-status[hidden] { display: none; }
 .place-results small { display: inline; margin: 0 0 0 .5rem; }
+
+/* The dataset page's map of each spatial file's box (static/extent.js). */
+.extent { margin: 1.5rem 0; }
+.extent .map-ask { margin: .75rem 0; }
+.extent .map-ask .hint { display: inline; margin-left: .5rem; }
+#extent-map { height: 380px; border: 1px solid var(--rule); }
+.extent-names { margin: 0; padding-left: 1.1rem; font-family: var(--mono, monospace); font-size: .85rem; }

@@ -7,7 +7,7 @@ name = "crsw-deposit"
 # The release this tree was last tagged as; raise it with each tag. (What
 # a running service reports is CRSW_VERSION, from `git describe --tags`.
 # crsw_deposit.__version__ is a different number: the record schema's.)
-version = "0.24.0"
+version = "0.25.0"
 description = "CRSW deposit conventions, command-line tool and web deposit service"
 requires-python = ">=3.8"
 # crsw_deposit itself has NO runtime dependencies: the CLI runs from a
@@ -31,6 +31,8 @@ web = [
     "pypdfium2>=4",         # a scan's first pages as images for the vision model, same
     "Pillow>=10",           # ... written as JPEG
     "duckdb>=1.1",          # the VM's copy of the passages (crsw_web/passages.py)
+    "pyogrio>=0.10",        # the bounding box of vector files (promoter/extents.py); carries its own GDAL
+    "rasterio>=1.4",        # ... of raster files, and any coordinate system to WGS84; carries its own GDAL
 ]
 dev = [
     "pytest>=8",
@@ -43,7 +45,7 @@ packages = ["crsw_deposit", "crsw_web", "promoter"]
 
 [tool.setuptools.package-data]
 crsw_deposit = ["vocab.json", "places.json"]
-crsw_web = ["templates/*.html", "static/*"]
+crsw_web = ["templates/*.html", "static/*", "static/vendor/maplibre/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

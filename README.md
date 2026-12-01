@@ -220,8 +220,11 @@ keeps one vector per dataset beside the index, made from the record's
 title, abstract and subject terms (never a file), for meaning-based
 search. With `PROMOTER_PASSAGES=1` it also reads the text of deposited
 documents (plain text, Markdown, PDF, Word) of the allowed sensitivities,
-splits it into passages and embeds those under `index/passages/`. See
-the runbook, section 6.
+splits it into passages and embeds those under `index/passages/`. With
+`PROMOTER_EXTENTS=1` it works out the bounding box of each dataset's
+spatial files (shapefile, GeoPackage, GeoJSON, KML, GeoTIFF and the
+like) and keeps it beside the index, for the dataset's page to show.
+See the runbook, section 6.
 
 The web service can also show what is in the store: with a read-only key
 configured it gains a "Find data" page (search and filters over the

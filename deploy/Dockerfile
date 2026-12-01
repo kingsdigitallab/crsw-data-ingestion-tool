@@ -12,6 +12,11 @@ ENV CRSW_VERSION=$CRSW_VERSION \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
+# rasterio (promoter/extents.py) carries its own GDAL but expects the
+# system's XML parser, which the slim image leaves out.
+RUN apt-get update && apt-get install -y --no-install-recommends libexpat1 \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN useradd --create-home --uid 10001 app
 WORKDIR /app
 

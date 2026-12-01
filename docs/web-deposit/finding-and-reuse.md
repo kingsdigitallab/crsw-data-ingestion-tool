@@ -363,6 +363,25 @@ click. The page is on whenever the embedding model is (a blank
 by an inferred subject or place was considered with it and dropped:
 the vector carries the subject labels and scope notes already.
 
+**1 December 2026, every filter takes several values.** Asked for by
+the Centre after testing: a combination of themes or domains could not
+be asked for. Each filter on the find page (strand, state, sensitivity,
+subject, place, file type) is now a set of tick boxes in the same plain
+GET form, still with no script, and Domain is a filter for the first
+time. The rule is in `Catalogue.search` alone: a dataset passes a
+filter when it matches ANY of its values, and is listed when it passes
+EVERY filter in use ("all" within a filter was judged too exclusive).
+Subject and place still expand through their hierarchies, each value on
+its own, and the results are joined. Domain matches any of a dataset's
+domains (the index's `domains` column), not only the primary. In the
+address a filter is repeated (`?subject=a&subject=b`); a link with one
+value reads as it always did. `/datasets.json` takes the same and, for
+one value, answers as before (`subject_filter`, `place_filter`); for
+several it carries `subject_filters` and `place_filters`, one entry
+each. The form's pickers are unaffected. No change to the index, the
+promoter or the record. "Search by meaning or content" is not part of
+this.
+
 ## 6. Sequence
 
 1. **Now, with no external dependency.** Fix the "derived from" defect and
@@ -545,3 +564,81 @@ allowed sensitivities only) and shows dataset, file with a download link,
 page and the passage. Switch: `CRSW_PASSAGES` (off by default; needs the read
 role and the platform). Answering (section 5 C) follows: the model writes a
 short answer from the top passages with citations to file and page.
+
+## 8. Where a dataset is: bounding boxes
+
+Added 26 November 2026. A dataset that holds spatial files gets one
+bounding box, in latitude and longitude (WGS84), shown on its page as
+"Extent". The place codes on the record (`spatial`) still do the
+finding; the box says more exactly where the files are.
+
+**Worked out, not typed.** The promoter reads the box from the files
+themselves with GDAL (`promoter/extents.py`): shapefiles (with their
+`.shx`, `.dbf` and `.prj`), GeoPackage, GeoJSON, KML, GML, GPX,
+FlatGeobuf, and GeoTIFF. Whatever coordinate system a file is in, the
+box is converted to WGS84 and rounded to four decimal places (about 11
+metres). The dataset's box is the smallest that holds the boxes of all
+its files.
+
+**Never guessed.** A file that does not say what coordinate system it is
+in is skipped ("no coordinate system"). So is one with nothing in it
+("no features"), one GDAL cannot read ("not readable"), a vector file
+over the size cap ("too large"), and one whose box does not land on the
+Earth, which means its coordinate system is mislabelled. Archives are
+not opened. Each file's result or reason is kept on the dataset's line.
+
+**A derived layer, beside the index.** One object,
+`index/extents.jsonl`, one line per dataset. It is not part of the
+dataset record: no schema change, no record is rewritten, and the layer
+can be rebuilt or deleted at any time. The index carries the box as a
+`bbox` column (west, south, east, north) so anything that reads the
+index can use it.
+
+**Only in the promoter.** The command-line tool is standard-library only
+and the web form never holds a file, so neither can do this. The
+promoter does it after a promotion, for the datasets it promoted, and
+`python -m promoter extents` does it for everything in place, which is
+how datasets from before the layer, and ones deposited with the
+command-line tool, get a box. A file whose checksum has not changed is
+not read again. A GeoTIFF is read from its first megabyte.
+
+**The switches.** `PROMOTER_EXTENTS` (off by default);
+`PROMOTER_EXTENT_SENSITIVITIES` (green by default);
+`PROMOTER_EXTENTS_MAX_FILE_BYTES` (200 MB). The sensitivity list is
+there because a dataset's description is listed for every member, and a
+tight box around sensitive sites says where they are. A dataset taken
+off the list loses its box at the next `promoter extents`.
+
+**The cost.** Two Python packages, `pyogrio` and `rasterio`, each with
+its own copy of GDAL, and one system library (`libexpat1`) in the
+image: about 230 MB more. The web service never imports them.
+
+**Not done.** No search by area, no box for the attribute-only or
+archive-wrapped cases.
+
+**1 December 2026, each file's box and a map.** The dataset page lists
+every spatial file with its own box ("Where the files are"), read from
+the per-file entries `index/extents.jsonl` already held
+(`Catalogue.extent_files`, through the read role, only for a dataset
+whose index row carries a box, so the promoter's sensitivity list is
+the one rule). "Show map" draws the boxes over an OpenFreeMap
+background with MapLibre GL JS 5.24.1, whose three files are this
+service's own copy (`crsw_web/static/vendor/maplibre/`, the build made
+for a strict content policy; version 6 no longer ships one).
+`static/extent.js` loads them, and the background, only when the button
+is pressed.
+
+*What leaves KCL.* Until the button is pressed, nothing. After it, the
+viewer's browser fetches the map style, tiles, fonts and symbols from
+`tiles.openfreemap.org`, which therefore sees the viewer's network
+address and the area looked at. It is sent no username, no dataset
+name and no cookie of ours (`Referrer-Policy: same-origin`). This is
+the first address outside KCL a page of the service asks a browser
+for, so `/privacy` and the guide say so, and the Content-Security-
+Policy in `deploy/nginx.conf` names that one host for `connect-src`
+and `img-src` and nothing wider. OpenFreeMap's own logging policy
+could not be confirmed from its site when this was built. The service
+itself stores and logs nothing new.
+
+*Deploying it.* The policy is in nginx's file, so the web VM needs
+`up -d --build --force-recreate nginx`.

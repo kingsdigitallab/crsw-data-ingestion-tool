@@ -100,12 +100,12 @@ class TestFileTypeFilter(CatalogueBase):
         c = self.app()
         html = c.get("/datasets").text
         for e in ("csv", "md", "txt"):
-            self.assertIn('<option value="%s">.%s</option>' % (e, e), html)
+            self.assertIn('name="filetype" value="%s"> .%s</label>' % (e, e), html)
         html = c.get("/datasets", params={"filetype": "csv"}).text
         self.assertIn("1 dataset in 1 project holding .csv files", html)
         self.assertIn(GREEN, html)
         self.assertNotIn(AMBER, html)
-        self.assertIn('<option value="csv" selected>.csv</option>', html)
+        self.assertIn('name="filetype" value="csv" checked> .csv</label>', html)
         self.assertIn('<details class="project" open>', html)
         # With the dot, in capitals: the same filter.
         self.assertIn("holding .csv files", c.get("/datasets", params={"filetype": ".CSV"}).text)
@@ -594,7 +594,7 @@ class TestHierarchy(CatalogueBase):
         self.assertIn('href="/datasets/%s"' % self.DISP, page.text)
         self.assertIn("forced-displacement is no longer a current term; showing displacement.",
                       page.text)
-        self.assertIn('<option value="displacement" selected>', page.text)
+        self.assertIn('name="subject" value="displacement" checked>', page.text)
         body = c.get("/datasets.json", params={"subject": "forced-displacement"}).json()
         self.assertEqual([d["identifier"] for d in body["datasets"]], [self.DISP])
         self.assertEqual(body["subject_filter"]["how"], "replaced")
@@ -610,16 +610,19 @@ class TestHierarchy(CatalogueBase):
 
     def test_the_select_is_grouped_by_facet_and_shows_the_tree(self):
         html = self.app(vocab=self.vocab).get("/datasets").text
-        self.assertIn('<optgroup label="contexts">', html)
+        self.assertIn('<h3>contexts</h3>', html)
         # The parent is offered although no dataset carries it directly.
-        self.assertIn('<option value="armed-conflict">Armed conflict (armed-conflict)</option>',
+        self.assertIn('name="subject" value="armed-conflict"> Armed conflict (armed-conflict)</label>',
                       html)
-        self.assertIn('<option value="interstate-war">\u2007\u2007Interstate war '
-                      '(interstate-war)</option>', html)
+        self.assertIn('<label class="depth-1"><input type="checkbox" name="subject" '
+                      'value="interstate-war"> Interstate war (interstate-war)</label>', html)
+        self.assertIn('<label class="depth-0"><input type="checkbox" name="subject" '
+                      'value="armed-conflict">', html)
+        self.assertIn("also finds datasets tagged with the terms indented under it", html)
         # The whole vocabulary is offered, a term nobody has used yet too.
-        self.assertIn('<option value="occupation">Occupation (occupation)</option>', html)
+        self.assertIn('name="subject" value="occupation"> Occupation (occupation)</label>', html)
         self.assertNotIn('value="forced-displacement"', html)   # retired
-        self.assertIn('<option value="displacement">', html)
+        self.assertIn('name="subject" value="displacement">', html)
 
     def test_a_term_the_vocabulary_does_not_know_is_still_offered(self):
         self.put_record("rs2/csac/green/2_final/old", dict(META, state="2_final", dataset="old",
@@ -628,7 +631,7 @@ class TestHierarchy(CatalogueBase):
                         "k1234567", "66666666-6666-4666-8666-666666666666")
         index_mod.write(self.s3, "crsw", "index", index_mod.rows(self.s3, "crsw"))
         html = self.app(vocab=self.vocab).get("/datasets").text
-        self.assertIn('<option value="zzz-old">zzz-old (zzz-old)</option>', html)
+        self.assertIn('name="subject" value="zzz-old"> zzz-old (zzz-old)</label>', html)
 
     def test_the_tree_is_built_once_per_vocabulary(self):
         docs = {"doc": self.vocab}
@@ -674,11 +677,12 @@ class TestHierarchy(CatalogueBase):
 
     def test_a_flat_vocabulary_is_a_plain_list(self):
         html = self.app().get("/datasets").text
-        self.assertIn('<option value="forced-labour">Forced labour (forced-labour)</option>',
+        self.assertIn('name="subject" value="forced-labour"> Forced labour (forced-labour)</label>',
                       html)
-        # The subject select is flat; the place select beside it is a tree.
-        subject_select = html[html.index('<select id="subject"'):html.index('<label for="place">')]
-        self.assertNotIn("\u2007", subject_select)
+        # The subject list is flat; the place list beside it is a tree.
+        subject_select = html[html.index('<details class="multi" id="subject"'):
+                              html.index('<details class="multi" id="place"')]
+        self.assertNotIn('class="depth-1"', subject_select)
 
 
 class TestImageViewer(CatalogueBase):
@@ -749,6 +753,108 @@ class TestImageViewer(CatalogueBase):
         self.assertEqual(page.count("<script"), 1)
         self.assertIn('<script src="/static/dataset.js" defer></script>', page)
         self.assertNotIn('<details class="view">', self.app().get("/datasets/" + GREEN).text)
+
+
+class TestExtent(CatalogueBase):
+    """The dataset page says where the spatial files are when the index
+    row carries the promoter's bounding box, and nothing when it does not."""
+    def test_the_words(self):
+        from crsw_web.catalogue import extent_words
+        self.assertEqual(extent_words([-76.8, 17.97, -76.75, 18.02]),
+                         "17.97°N to 18.02°N, 76.8°W to 76.75°W")
+        self.assertEqual(extent_words([-10, -33.5, 20.1234, 0]),
+                         "33.5°S to 0°N, 10°W to 20.1234°E")
+        for nothing in (None, [], [1, 2, 3], ["a", 1, 2, 3], "1,2,3,4", [True, 1, 2, 3]):
+            self.assertIsNone(extent_words(nothing))
+
+    def test_the_page_shows_it_only_when_the_index_has_a_box(self):
+        self.assertNotIn("<dt>Extent</dt>", self.app().get("/datasets/" + GREEN).text)
+        rows = index_mod.rows(self.s3, "crsw")
+        for r in rows:
+            if r["identifier"] == GREEN:
+                r["bbox"] = [-76.8, 17.97, -76.75, 18.02]
+        index_mod.write(self.s3, "crsw", "index", rows)
+        c = self.app()
+        self.assertIn("<dt>Extent</dt><dd>17.97°N to 18.02°N, 76.8°W to 76.75°W "
+                      "(worked out from the files)</dd>", c.get("/datasets/" + GREEN).text)
+        self.assertNotIn("<dt>Extent</dt>", c.get("/datasets/" + AMBER).text)
+        self.assertNotIn("bbox", c.get("/datasets.json").json()["datasets"][0])
+
+    def box_the_index(self, *identifiers):
+        rows = index_mod.rows(self.s3, "crsw")
+        for r in rows:
+            if r["identifier"] in identifiers:
+                r["bbox"] = [-77.92, 17.93, -76.72, 18.49]
+        index_mod.write(self.s3, "crsw", "index", rows)
+
+    def put_extents(self, *lines):
+        self.s3.put_object(Bucket="crsw", Key="index/extents.jsonl",
+                           Body="".join(json.dumps(x) + "\n" for x in lines).encode("utf-8"))
+
+    FILES = [{"member": "kingston.geojson", "checksum": "a", "bbox": [-76.85, 17.93, -76.72, 18.05]},
+             {"member": "maps/<b>.shp", "checksum": "b", "bbox": [-77.92, 18.47, -77.89, 18.49]},
+             {"member": "no-crs.shp", "checksum": "c", "skipped": "no coordinate system"},
+             {"member": "bad.gpkg", "checksum": "d", "bbox": [1, 2, "x", 4]}]
+
+    def test_each_file_has_its_own_box_and_the_map_waits_to_be_asked(self):
+        self.box_the_index(GREEN)
+        self.put_extents({"identifier": GREEN, "bbox": [-77.92, 17.93, -76.72, 18.49],
+                          "files": self.FILES})
+        page = self.app().get("/datasets/" + GREEN).text
+        self.assertIn("<h2>Where the files are</h2>", page)
+        self.assertIn("<tr><td><code>kingston.geojson</code></td>"
+                      "<td>17.93°N to 18.05°N, 76.85°W to 76.72°W</td></tr>", page)
+        # A file name is text wherever it goes.
+        self.assertIn("<code>maps/&lt;b&gt;.shp</code>", page)
+        self.assertNotIn("<b>.shp", page)
+        # Skipped files and damaged boxes are left out.
+        self.assertNotIn("no-crs.shp", page)
+        self.assertNotIn("bad.gpkg", page)
+        # The map: a button, the boxes as data, our own script. Nothing
+        # from outside this service is named in a tag the browser fetches.
+        self.assertIn('<button type="button" id="show-map" hidden>Show map</button>', page)
+        self.assertIn('data-style="https://tiles.openfreemap.org/styles/liberty" hidden>', page)
+        self.assertIn('<script src="/static/extent.js" defer></script>', page)
+        self.assertIn("&#34;member&#34;: &#34;kingston.geojson&#34;", page)
+        self.assertNotIn("maplibre", page)
+        for tag in ("<script", "<link", "<img", "<iframe"):
+            for found in page.split(tag)[1:]:
+                self.assertNotIn("http", found.split(">")[0], tag)
+        self.assertIn('href="/privacy"', page)
+
+    def test_no_box_on_the_index_row_means_no_files_and_no_map(self):
+        # The promoter decides which sensitivities are located; an entry
+        # left in the extents file for a dataset without a box shows nothing.
+        self.put_extents({"identifier": GREEN, "files": self.FILES},
+                         {"identifier": AMBER, "files": self.FILES})
+        c = self.app()
+        for ident in (GREEN, AMBER):
+            page = c.get("/datasets/" + ident).text
+            self.assertNotIn("Where the files are", page)
+            self.assertNotIn("extent.js", page)
+            self.assertNotIn("openfreemap", page)
+
+    def test_a_box_with_no_extents_file_or_a_damaged_one_still_shows_the_page(self):
+        self.box_the_index(GREEN)
+        c = self.app()
+        page = c.get("/datasets/" + GREEN)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("<dt>Extent</dt>", page.text)
+        self.assertNotIn("Where the files are", page.text)
+        self.s3.put_object(Bucket="crsw", Key="index/extents.jsonl", Body=b"{not json\n")
+        page = self.app().get("/datasets/" + GREEN)
+        self.assertEqual(page.status_code, 200)
+        self.assertNotIn("Where the files are", page.text)
+
+    def test_the_map_library_is_our_own_copy(self):
+        c = self.app()
+        for name in ("maplibre-gl-csp.js", "maplibre-gl-csp-worker.js", "maplibre-gl.css",
+                     "LICENSE.txt"):
+            self.assertEqual(c.get("/static/vendor/maplibre/" + name).status_code, 200, name)
+        script = c.get("/static/extent.js").text
+        self.assertIn('"/static/vendor/maplibre/"', script)
+        self.assertNotIn("http", script.replace("https://tiles.openfreemap.org", ""))
+        self.assertIn("item.textContent = f.properties.member", script)
 
 
 class TestDownload(CatalogueBase):
@@ -935,7 +1041,7 @@ class TestPlaces(CatalogueBase):
         page = c.get("/datasets", params={"place": "iso:CO"})
         self.assertIn("2 datasets in 1 project covering Colombia (or a place containing or inside it)",
                       page.text)
-        self.assertIn('<option value="iso:CO" selected>', page.text)
+        self.assertIn('name="place" value="iso:CO" checked>', page.text)
 
     def test_a_region_finds_a_dataset_tagged_with_a_country_inside_it(self):
         c = self.app()
@@ -959,12 +1065,12 @@ class TestPlaces(CatalogueBase):
 
     def test_the_place_select_is_grouped_by_region_and_indented(self):
         html = self.app().get("/datasets").text
-        self.assertIn('<optgroup label="World">', html)
-        self.assertIn('<optgroup label="Americas">', html)
-        self.assertIn('<option value="m49:419">  Latin America and the Caribbean '
-                      '(m49:419)</option>', html)
-        self.assertIn('<option value="iso:CO">      Colombia '
-                      '(iso:CO)</option>', html)
+        self.assertIn('<h3>World</h3>', html)
+        self.assertIn('<h3>Americas</h3>', html)
+        self.assertIn('<label class="depth-1"><input type="checkbox" name="place" '
+                      'value="m49:419"> Latin America and the Caribbean (m49:419)</label>', html)
+        self.assertIn('<label class="depth-3"><input type="checkbox" name="place" '
+                      'value="iso:CO"> Colombia (iso:CO)</label>', html)
 
     def test_no_places_document_matches_as_typed(self):
         cat = Catalogue(s3mod.ReadOnly(self.s3), "crsw", "index")
@@ -995,3 +1101,114 @@ class TestPlaces(CatalogueBase):
         self.assertIn("<dt>Place note</dt><dd>50 countries, admin1 level</dd>", page)
         self.assertIn("<dt>Notes</dt><dd>Weekly aggregates.</dd>", page)
         self.assertIn("<dt>Domain</dt><dd>quant", page)
+
+
+@unittest.skipUnless(HAVE_WEB, "web extras not installed")
+class TestSeveralValues(CatalogueBase):
+    """Every filter on the find page takes several values: a dataset
+    matching ANY value of a filter passes it, and it is listed when it
+    passes EVERY filter in use."""
+    LATAM, COLOMBIA, THAI = TestPlaces.LATAM, TestPlaces.COLOMBIA, TestPlaces.THAI
+    GEO = "rs3/maps/green/2_final/tiles"
+    ids = TestPlaces.ids
+
+    def seed(self):
+        super().seed()
+        for ident, name, uuid_digit, spatial in (
+                (self.LATAM, "latam", "7", ["m49:419"]), (self.COLOMBIA, "colombia", "8", ["iso:CO"]),
+                (self.THAI, "thai", "9", ["iso:TH", "iso:AU"])):
+            self.put_record(ident, dict(META, state="2_final", dataset=name),
+                            [record.manifest_entry(name + ".csv", uuid_digit * 64, 10)],
+                            "k1234567", "%s-%s-4%s-8%s-%s" % (uuid_digit * 8, uuid_digit * 4,
+                                                             uuid_digit * 3, uuid_digit * 3,
+                                                             uuid_digit * 12),
+                            spatial=spatial)
+        self.put_record(self.GEO, dict(META, strand="rs3", project="maps", state="2_final",
+                                       dataset="tiles", domain=["geo", "pol"],
+                                       subject=["forced-marriage"]),
+                        [record.manifest_entry("tiles.geojson", "4" * 64, 10)],
+                        "k1234567", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", spatial=["iso:TH"])
+        index_mod.write(self.s3, "crsw", "index", index_mod.rows(self.s3, "crsw"))
+
+    def test_any_value_within_one_filter(self):
+        c = self.app()
+        self.assertEqual(self.ids(c, strand=["rs1", "rs3"]), [AMBER, self.GEO])
+        self.assertEqual(self.ids(c, state=["0_raw", "1_interim"]), [AMBER, GREEN])
+        self.assertEqual(self.ids(c, sensitivity=["green", "amber"]),
+                         sorted([AMBER, GREEN, self.GEO, self.LATAM, self.COLOMBIA, self.THAI]))
+        self.assertEqual(self.ids(c, filetype=["txt", ".GEOJSON"]), [AMBER, self.GEO])
+        self.assertEqual(self.ids(c, place=["iso:CO", "iso:TH"]),
+                         sorted([self.COLOMBIA, self.LATAM, self.THAI, self.GEO]))
+        self.assertEqual(self.ids(c, subject=["forced-marriage", "nothing-carries-this"]),
+                         [AMBER, self.GEO])
+
+    def test_every_filter_together(self):
+        c = self.app()
+        # forced-marriage is on AMBER and GEO; only GEO is in rs3.
+        self.assertEqual(self.ids(c, subject=["forced-marriage", "forced-labour"],
+                                  strand=["rs3"]), [self.GEO])
+        self.assertEqual(self.ids(c, strand=["rs1", "rs3"], state=["0_raw"]), [])
+
+    def test_domain_matches_any_of_a_datasets_domains(self):
+        c = self.app()
+        # GEO's primary domain is geo and its second is pol: both find it.
+        self.assertEqual(self.ids(c, domain="pol"), [self.GEO])
+        self.assertEqual(self.ids(c, domain="geo"), [self.GEO])
+        self.assertEqual(len(self.ids(c, domain=["geo", "quant"])), 6)
+        self.assertEqual(self.ids(c, domain="narr"), [])
+
+    def test_one_value_reads_as_it_always_did(self):
+        c = self.app()
+        self.assertEqual(self.ids(c, strand="rs1"), [AMBER])
+        # A form's "any" (a blank value) is no filter.
+        self.assertEqual(len(self.ids(c, strand="", subject="", place="")), 6)
+        body = c.get("/datasets.json", params={"place": "iso:CO"}).json()
+        self.assertEqual(body["place_filter"]["asked"], "iso:CO")
+        self.assertNotIn("place_filters", body)
+
+    def test_the_feed_says_what_each_of_several_matched(self):
+        body = self.app().get("/datasets.json",
+                              params={"place": ["iso:CO", "iso:TH"],
+                                      "subject": ["forced-marriage", "forced-labour"]}).json()
+        self.assertNotIn("place_filter", body)
+        self.assertEqual([f["asked"] for f in body["place_filters"]], ["iso:CO", "iso:TH"])
+        self.assertEqual([f["asked"] for f in body["subject_filters"]],
+                         ["forced-marriage", "forced-labour"])
+
+    def test_the_page_ticks_what_was_asked_and_says_so(self):
+        html = self.app().get("/datasets", params={
+            "strand": ["rs1", "rs3"], "domain": ["geo", "quant"],
+            "filetype": ["txt", "geojson"], "place": ["iso:TH", "iso:CO"]}).text
+        for name, value in (("strand", "rs1"), ("strand", "rs3"), ("domain", "geo"),
+                            ("domain", "quant"), ("filetype", "txt"), ("place", "iso:TH")):
+            self.assertIn('name="%s" value="%s" checked>' % (name, value), html)
+        self.assertNotIn('name="strand" value="rs2" checked>', html)
+        self.assertIn("1 dataset in 1 project in domain geo or quant covering Thailand or "
+                      "Colombia (or a place containing or inside one of them) holding .txt "
+                      "or .geojson files", html)
+        self.assertIn('<summary>Domain <span class="chosen">geo, quant</span></summary>', html)
+        self.assertIn('<details class="multi" id="domain" open>', html)
+        self.assertIn('<details class="project" open>', html)
+        # Nothing asked: every list closed and reading "any".
+        plain = self.app().get("/datasets").text
+        self.assertIn('<summary>Subject <span class="chosen">any</span></summary>', plain)
+        self.assertNotIn(" checked>", plain)
+        self.assertIn("Geospatial &amp; Earth observation (geo)</label>", plain)
+
+    def test_several_subjects_are_named_on_the_count_line(self):
+        html = self.app().get("/datasets", params={
+            "subject": ["forced-marriage", "forced-labour"], "strand": "rs3"}).text
+        self.assertIn("1 dataset in 1 project with subject forced-marriage or forced-labour",
+                      html)
+
+    def test_the_pager_carries_every_value(self):
+        for n in range(11):
+            self.put_record("rs4/q-%02d/green/0_raw/d" % n,
+                            dict(META, strand="rs4", project="q-%02d" % n, dataset="d"),
+                            [record.manifest_entry("d.csv", ("%x" % n) * 64, 10)],
+                            "k1234567", "%08d-1111-4000-8000-000000000000" % n)
+        index_mod.write(self.s3, "crsw", "index", index_mod.rows(self.s3, "crsw"))
+        html = self.app().get("/datasets", params={"strand": ["rs4", "rs1"],
+                                                   "filetype": ["csv", "txt"]}).text
+        self.assertIn('href="/datasets?strand=rs4&amp;strand=rs1&amp;filetype=csv&amp;'
+                      'filetype=txt&amp;page=2&amp;per=10">Next', html)

@@ -235,7 +235,10 @@ class TestForm(unittest.TestCase):
         for said in ("recorded as the depositor", "life of the CRSW project",
                      "KCL's own AI service", "does not keep your words",
                      "do not record your search words", "crsw_per", "deposits.log",
-                     "Ask your strand leader", "have a dataset you deposited removed"):
+                     "Ask your strand leader", "have a dataset you deposited removed",
+                     # The map (1 December 2026): what OpenFreeMap receives, and when.
+                     "drawn only when you choose <em>Show map</em>",
+                     "OpenFreeMap receives your network address and the area you look at"):
             self.assertIn(said, r.text)
         self.assertNotIn("@", r.text)            # no address, ever
         self.assertIn('aria-current="page">Privacy</a>', r.text)
