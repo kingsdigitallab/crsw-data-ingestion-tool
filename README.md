@@ -54,8 +54,8 @@ python deposit.py FILE_OR_GLOB [FILE_OR_GLOB ...] [options]
 
 Anything not supplied as a flag is prompted for. Prompts with a fixed set of
 answers show a numbered menu — type the number or the value, either works.
-After the strand and project are chosen, existing datasets in that project
-are listed to pick from (`n` starts a new one) — the same picker used for
+After the strand, project, sensitivity and state are chosen, the datasets
+already at that place are listed to pick from (`n` starts a new one) — the same picker used for
 the project itself, one level down. New project or dataset names are
 normalised (lowercase, hyphens) and need confirmation, with a warning when
 the name is close to an existing one; confirming a genuinely new project or
@@ -87,10 +87,11 @@ manifest (path, SHA-256, size, format), and every uploaded object carries
 dataset-uuid, checksum, sensitivity and depositor labels. Member files
 upload first and the record is written last, so its presence marks a
 complete deposit - an interrupted batch simply re-runs, skipping files
-that already match the manifest. Depositing again to the same prefix loads
-the existing record as defaults instead of re-asking everything, and adds
-to the manifest (never removes; curation is a deliberate act done
-elsewhere). Member filenames matching `dataset.*.json` are therefore
+that already match the manifest. Depositing again to the same prefix adds to the manifest
+(never removes; curation is a deliberate act done elsewhere) and never
+changes the dataset's description (r14): the stored abstract, subjects,
+licence and the rest stand whatever is answered, and only the version
+(never lowered) and the coverage dates (never narrowed) can move. Member filenames matching `dataset.*.json` are therefore
 reserved.
 
 Filenames are preserved exactly as deposited; if a name contains awkward
@@ -138,7 +139,7 @@ pattern is refused at any depth, not just the last segment.
 
 Programs, installers, system scripts (`.bat`, `.sh`, `.ps1`, ...),
 shortcuts and Office files with macros are not deposited (r13). The run
-stops before anything is uploaded and lists each one, whether it was
+stops before anything is uploaded and lists them (the first ten), whether it was
 recognised by its name or by how the file starts (a program renamed
 `notes.txt` is still a program). Analysis code (`.py`, `.R`, `.do`,
 `.ipynb`, `.sql`, ...) is fine. Archives (`.zip`, `.tar.gz`, ...) are
@@ -270,16 +271,16 @@ to force it on; piped or redirected output is always plain.
 
 Every dataset prefix holds one `dataset.<name>.json`: the description
 and the files manifest in a single document, written last so its
-presence marks a complete deposit. The current schema is **0.6**
-(`dataset.schema.json`). Records written as 0.5 are still read; the
-tool upgrades them on the way in and writes them back as 0.6, so nobody
-converts a record by hand. Beyond the descriptive fields and the
+presence marks a complete deposit. The current schema is **0.7**
+(`dataset.schema.json`). Records written as 0.5 or 0.6 are still read;
+the tool upgrades them on the way in and writes them back as 0.7, so
+nobody converts a record by hand. Beyond the descriptive fields and the
 manifest, a record may carry:
 
 - `derived_from` — a list of references to what this dataset was made
   from: another Centre dataset (by its five-part identifier and, once
   known, its UUID) or something outside the store (a URL or a citation).
-  The CLI interview, the web form's Origin section and `--provenance`
+  The CLI interview, the web form's Derivation section and `--provenance`
   all fill it through one rule; the promoter fills in the UUID.
 - `provenance` — a list of the activities that produced it, oldest
   first: the kind of step (convert, clean, harmonise, …), the tool with
@@ -297,7 +298,7 @@ given, so a description sent to a catalogue outside KCL does not carry them.
 
 ## Deposit log
 
-Every successful deposit appends a line (timestamp, key, checksum, depositor)
+Each file, as it is uploaded and verified, appends a line (timestamp, key, checksum, depositor)
 to `deposits.log` in `%LOCALAPPDATA%\crsw-deposit\` (Windows) or
 `~/.cache/crsw-deposit/` (macOS/Linux).
 
@@ -352,8 +353,10 @@ description, doubling as the proof that every schema field is mapped or
 explicitly marked local.
 
 The build spec is `docs/specs/DEPOSIT_TOOL_SPEC.md`, revised by
-`DEPOSIT_TOOL_SPEC_R2.md` to `_R9.md` (a later revision supersedes an
+`DEPOSIT_TOOL_SPEC_R2.md` to `_R14.md` (a later revision supersedes an
 earlier one where it speaks; r8 is provenance, r9 is categories that
-change after deposit). Module boundaries and constraints are documented
+change after deposit, r10 removal, r11 domains, providers and places,
+r12 the Centre's own strand, r13 file types not taken, r14 a deposit
+never changes a description). Module boundaries and constraints are documented
 there and in `CLAUDE.md`. `python -m pytest` runs the same tests plus the
 web service and promoter tests after `pip install -e ".[web,dev]"`.

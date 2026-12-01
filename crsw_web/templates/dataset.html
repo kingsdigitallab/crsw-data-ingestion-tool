@@ -34,7 +34,7 @@
       {% if rec.spatial_note %}<dt>Place note</dt><dd>{{ rec.spatial_note }}</dd>{% endif %}
       {% if extent %}<dt>Extent</dt><dd>{{ extent }} (worked out from the files)</dd>{% endif %}
       {% if rec.notes %}<dt>Notes</dt><dd>{{ rec.notes }}</dd>{% endif %}
-      <dt>Deposited</dt><dd>{{ (rec.created or "")[:10] }} by {{ rec.depositors|join(", ") }}; last changed {{ (rec.modified or "")[:10] }}</dd>
+      <dt>Deposited</dt><dd>{{ rec.created|uk_time }} by {{ rec.depositors|join(", ") }}; last changed {{ rec.modified|uk_time }} (UK time)</dd>
       <dt>Dataset UUID</dt><dd><code>{{ rec.dataset_uuid }}</code></dd>
       {% if rec.derived_from %}
       <dt>Derived from</dt>

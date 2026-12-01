@@ -32,7 +32,7 @@ from . import s3
 from .access import may_download
 from .auth import User, make_authenticator, peer_address
 from .catalogue import (PER_CHOICES, PER_DEFAULT, Catalogue, counted, extent_words,
-                        group_projects, page_of)
+                        group_projects, page_of, uk_time)
 from .llm import Platform, PlatformError
 from .passages import (open_index, split_sentences, mark_closest, word_pattern,
                        question_stems)
@@ -209,6 +209,7 @@ def create_app(settings: Optional[Settings] = None,
             return safe
         return Markup(pat.sub(lambda m: "<b>%s</b>" % escape(m.group(0)), str(safe)))
     templates.env.filters["emphasise"] = emphasise
+    templates.env.filters["uk_time"] = uk_time
 
     CDISAW_PREFIX = "centre/cdisaw/"
 

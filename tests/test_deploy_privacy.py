@@ -58,7 +58,40 @@ class TestNginxAccessLog(unittest.TestCase):
         block = re.search(r"map \$uri \$crsw_log_path \{(.*?)\n\s*\}\s*\n",
                           self.code, re.S).group(1)
         self.assertIn("/deposits/[^/]+/files/", block)
-        self.assertIn("/datasets/.+/files/", block)
+        self.assertIn("/datasets/.+?/files/", block)
+        self.assertIn("/preview/.+?/files/", block)
+
+    def logged(self, path):
+        """`path` as the access line would show it, by the map's own patterns."""
+        block = re.search(r"map \$uri \$crsw_log_path \{(.*?)\n\s*\}\s*\n",
+                          self.code, re.S).group(1)
+        for pattern, value in re.findall(r'^\s*~(\S+)\s+"([^"]*)";', block, re.M):
+            m = re.match(pattern.replace("(?<", "(?P<"), path)
+            if m:
+                return value.replace("${head}", m.group("head"))
+        return path
+
+    def test_every_route_that_takes_a_file_name_is_cut(self):
+        # A route added later (as /preview was, logged in full in v0.23.0)
+        # fails here until the map covers it.
+        app = (DEPLOY.parent / "crsw_web" / "app.py").read_text(encoding="utf-8")
+        routes = sorted(set(re.findall(r'@app\.\w+\("([^"]*\{member[^"]*)"', app)))
+        self.assertGreaterEqual(len(routes), 3, routes)
+        for route in routes:
+            path = re.sub(r"\{member[^}]*\}", "private folder/secret name.csv", route)
+            path = re.sub(r"\{[^}]*:path\}", "rs1/proj/green/0_raw/ds", path)
+            path = re.sub(r"\{[^}]*\}", "abc123", path)
+            shown = self.logged(path)
+            self.assertNotIn("secret", shown, route)
+            self.assertTrue(shown.endswith("/files/*"), (route, shown))
+        self.assertEqual(self.logged("/datasets/rs1/proj/green/0_raw/ds"),
+                         "/datasets/rs1/proj/green/0_raw/ds")
+
+    def test_a_member_under_a_folder_called_files_is_cut_at_the_first(self):
+        for head in ("/datasets/", "/preview/"):
+            self.assertEqual(
+                self.logged(head + "rs1/proj/green/0_raw/ds/files/private/files/secret.csv"),
+                head + "rs1/proj/green/0_raw/ds/files/*")
 
     def test_only_one_log_format(self):
         # Another format could reintroduce what this one leaves out.
