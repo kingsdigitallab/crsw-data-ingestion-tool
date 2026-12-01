@@ -372,6 +372,17 @@ $P passages [--dataset ID | --strand rsN] --env-file /dev/null   # passages of e
 $P extents [--dataset ID | --strand rsN] [--dry-run] --env-file /dev/null   # bounding boxes of spatial datasets, and the index that shows them (PROMOTER_EXTENTS=1)
 ```
 
+**Bounding boxes and the map.** Off until `PROMOTER_EXTENTS=1` is in the
+internal VM's settings; then run `$P extents` once for what is already in
+the store (try `--dry-run` first: it reads and writes nothing). A dataset
+with a box shows its Extent, each spatial file's own box, and a "Show map"
+button on its page. The map's background comes from `tiles.openfreemap.org`
+and is fetched by the viewer's browser only when the button is pressed; the
+web VM's nginx names that one host in its Content-Security-Policy, so the
+release that brings the map needs `up -d --build --force-recreate nginx`.
+If the map stays blank, the proxy in front or the viewer's network is
+blocking that host; the table of boxes is unaffected.
+
 **The index.** After any real run that promoted or rewrote a record, the
 promoter rewrites `index/datasets.jsonl` and `index/datasets.parquet`
 (`PROMOTER_INDEX_PREFIX`; blank disables): one row per dataset record in

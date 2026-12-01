@@ -57,6 +57,19 @@
       </ul></dd>
       {% endif %}
     </dl>
+    {% if extent_files %}
+    <section class="extent">
+      <h2>Where the files are</h2>
+      <p class="hint">The area each spatial file covers, worked out from the file itself.</p>
+      <table class="files">
+        <thead><tr><th>File</th><th>Extent</th></tr></thead>
+        <tbody>{% for f in extent_files %}<tr><td><code>{{ f.member }}</code></td><td>{{ f.words }}</td></tr>{% endfor %}</tbody>
+      </table>
+      {# Nothing outside this service is asked for until the button is pressed. #}
+      <p class="map-ask"><button type="button" id="show-map" hidden>Show map</button> <span class="hint">The map's background comes from OpenFreeMap, a service outside KCL. Showing the map sends it your network address and the area you look at, and nothing else. <a href="/privacy">Privacy</a></span></p>
+      <div id="extent-map" data-boxes="{{ extent_boxes }}" data-style="{{ map_style }}" hidden></div>
+    </section>
+    {% endif %}
 
     <h2>Files</h2>
     {% if refusal %}<p class="notice">{{ refusal }}</p>{% endif %}
@@ -83,5 +96,6 @@
   </article>
 </main>
 {% if previews and not refusal %}<script src="/static/dataset.js" defer></script>
+{% endif %}{% if extent_files %}<script src="/static/extent.js" defer></script>
 {% endif %}</body>
 </html>

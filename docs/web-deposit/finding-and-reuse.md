@@ -594,6 +594,32 @@ off the list loses its box at the next `promoter extents`.
 its own copy of GDAL, and one system library (`libexpat1`) in the
 image: about 230 MB more. The web service never imports them.
 
-**Not done.** No map, no search by area, no box for the attribute-only
-or archive-wrapped cases. Nothing about a person is stored or logged,
-so the privacy notice is unchanged.
+**Not done.** No search by area, no box for the attribute-only or
+archive-wrapped cases.
+
+**1 December 2026, each file's box and a map.** The dataset page lists
+every spatial file with its own box ("Where the files are"), read from
+the per-file entries `index/extents.jsonl` already held
+(`Catalogue.extent_files`, through the read role, only for a dataset
+whose index row carries a box, so the promoter's sensitivity list is
+the one rule). "Show map" draws the boxes over an OpenFreeMap
+background with MapLibre GL JS 5.24.1, whose three files are this
+service's own copy (`crsw_web/static/vendor/maplibre/`, the build made
+for a strict content policy; version 6 no longer ships one).
+`static/extent.js` loads them, and the background, only when the button
+is pressed.
+
+*What leaves KCL.* Until the button is pressed, nothing. After it, the
+viewer's browser fetches the map style, tiles, fonts and symbols from
+`tiles.openfreemap.org`, which therefore sees the viewer's network
+address and the area looked at. It is sent no username, no dataset
+name and no cookie of ours (`Referrer-Policy: same-origin`). This is
+the first address outside KCL a page of the service asks a browser
+for, so `/privacy` and the guide say so, and the Content-Security-
+Policy in `deploy/nginx.conf` names that one host for `connect-src`
+and `img-src` and nothing wider. OpenFreeMap's own logging policy
+could not be confirmed from its site when this was built. The service
+itself stores and logs nothing new.
+
+*Deploying it.* The policy is in nginx's file, so the web VM needs
+`up -d --build --force-recreate nginx`.

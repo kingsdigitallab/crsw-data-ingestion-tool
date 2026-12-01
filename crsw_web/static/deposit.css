@@ -255,3 +255,10 @@ code.sha { color: var(--muted); }
 .strand-status { margin: 0 0 .8rem; padding: .35rem .6rem; border-left: 3px solid var(--rule); background: var(--surface); }
 .strand-status[hidden] { display: none; }
 .place-results small { display: inline; margin: 0 0 0 .5rem; }
+
+/* The dataset page's map of each spatial file's box (static/extent.js). */
+.extent { margin: 1.5rem 0; }
+.extent .map-ask { margin: .75rem 0; }
+.extent .map-ask .hint { display: inline; margin-left: .5rem; }
+#extent-map { height: 380px; border: 1px solid var(--rule); }
+.extent-names { margin: 0; padding-left: 1.1rem; font-family: var(--mono, monospace); font-size: .85rem; }

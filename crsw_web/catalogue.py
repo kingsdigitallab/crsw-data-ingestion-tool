@@ -36,6 +36,7 @@ log = logging.getLogger("crsw.catalogue")
 
 INDEX_NAME = "datasets.jsonl"
 EMBEDDINGS_NAME = "embeddings.parquet"
+EXTENTS_NAME = "extents.jsonl"      # promoter/extents.py writes it beside the index
 SEARCH_FIELDS = ("identifier", "dataset", "project", "abstract", "creator",
                  "source_detail", "depositor")
 RERANK_TOP = 20          # how many candidates the reranker reads
@@ -170,6 +171,13 @@ class Catalogue:
         self._bucket = bucket
         self._index_key = index_prefix.strip("/") + "/" + INDEX_NAME
         self._embed_key = index_prefix.strip("/") + "/" + EMBEDDINGS_NAME
+        # The promoter's bounding boxes, file by file (promoter/extents.py):
+        # read only when a dataset page with a box asks, then kept like
+        # the index is.
+        self._extents_key = index_prefix.strip("/") + "/" + EXTENTS_NAME
+        self._extents: Dict[str, List[Dict]] = {}
+        self._extents_etag: Optional[str] = None
+        self._extents_at: Optional[float] = None
         self.refresh_seconds = refresh_seconds
         self._clock = clock
         # The vocabulary of the moment (the app's cache), asked for at
@@ -307,6 +315,49 @@ class Catalogue:
             if r.get("identifier") == identifier:
                 return r
         return None
+
+    def extent_files(self, identifier: str) -> List[Dict]:
+        """[{member, bbox}] for the dataset's spatial files that gave a
+        box, from the promoter's extents file. Empty unless the index
+        row carries the dataset's own box: the promoter sets that only
+        for the sensitivities it is allowed to locate, and this follows
+        it rather than deciding again."""
+        if extent_words((self.get(identifier) or {}).get("bbox")) is None:
+            return []
+        self._load_extents()
+        return self._extents.get(identifier, [])
+
+    def _load_extents(self) -> None:
+        now = self._clock()
+        if self._extents_at is not None and not (
+                self.refresh_seconds > 0 and now - self._extents_at >= self.refresh_seconds):
+            return
+        self._extents_at = now
+        try:
+            got = self._fetch(self._extents_key, self._extents_etag)
+            if got is None:                       # unchanged
+                return
+            body, etag = got
+            found: Dict[str, List[Dict]] = {}
+            for line in body.decode("utf-8").splitlines():
+                if not line.strip():
+                    continue
+                entry = json.loads(line)
+                files = [{"member": f["member"], "bbox": f["bbox"]}
+                         for f in entry.get("files") or []
+                         if isinstance(f, dict) and isinstance(f.get("member"), str)
+                         and extent_words(f.get("bbox")) is not None]
+                if entry.get("identifier") and files:
+                    found[entry["identifier"]] = files
+            self._extents, self._extents_etag = found, etag
+        except ClientError as e:
+            code = e.response.get("Error", {}).get("Code", "")
+            if code not in ("NoSuchKey", "404", "NotFound"):
+                log.warning("extents unreadable at %s: %s", self._extents_key, e)
+            self._extents, self._extents_etag = {}, None
+        except Exception as e:                    # a damaged line
+            log.warning("extents unusable at %s: %s", self._extents_key, e)
+            self._extents, self._extents_etag = {}, None
 
     def search(self, q: Optional[str] = None, strand: Optional[str] = None,
                state: Optional[str] = None, sensitivity: Optional[str] = None,

@@ -429,6 +429,11 @@ def create_app(settings: Optional[Settings] = None,
         return groups
 
     PER_COOKIE = "crsw_per"
+    # The background of the dataset page's map: the one address outside
+    # KCL a page of this service ever asks a browser to fetch, and only
+    # after "Show map" is pressed (static/extent.js, /privacy, and the
+    # Content-Security-Policy in deploy/nginx.conf, which names its host).
+    MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
 
     def per_from(per: Optional[int], request: Request) -> Tuple[int, bool]:
         """The page size: the address's `per` when it is a choice (and
@@ -949,6 +954,9 @@ def create_app(settings: Optional[Settings] = None,
         rec = load_record_or_404(cat, identifier)
         files = rec.get("files") or []
         derived = [r for r in cat.rows() if identifier in (r.get("derived_from_identifiers") or [])]
+        # Each spatial file's own box, for the table and the map.
+        extent_files = [dict(f, words=extent_words(f["bbox"]))
+                        for f in cat.extent_files(identifier)]
         v = vocab_views(vocab_cache.current())
         labels, scopes = v["labels"], v["scopes"]
         return templates.TemplateResponse(request, "dataset.html", {
@@ -963,6 +971,10 @@ def create_app(settings: Optional[Settings] = None,
                        and filetypes.extension(f["path"]) in INLINE_IMAGE_TYPES},
             # Where the spatial files are, when the promoter has worked it out.
             "extent": extent_words((cat.get(identifier) or {}).get("bbox")),
+            "extent_files": extent_files,
+            "extent_boxes": json.dumps([{"member": f["member"], "bbox": f["bbox"]}
+                                        for f in extent_files]),
+            "map_style": MAP_STYLE,
             # PDFs, which open in a new tab.
             "pdfs": {f.get("path") for f in files
                      if isinstance(f.get("path"), str)

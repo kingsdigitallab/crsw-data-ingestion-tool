@@ -93,6 +93,18 @@ class TestNginxAccessLog(unittest.TestCase):
                 self.logged(head + "rs1/proj/green/0_raw/ds/files/private/files/secret.csv"),
                 head + "rs1/proj/green/0_raw/ds/files/*")
 
+    def test_the_only_outside_host_a_page_may_fetch_from_is_the_map_background(self):
+        # The dataset page's map (static/extent.js) is the one thing that
+        # asks a browser for anything outside KCL, and /privacy says so.
+        # Another host here is a privacy change: it needs that page too.
+        policy = re.search(r'Content-Security-Policy "([^"]+)"', self.code).group(1)
+        self.assertEqual(set(re.findall(r"https?://[^\s;]+", policy)),
+                         {"https://tiles.openfreemap.org"})
+        self.assertIn("default-src 'self'", policy)
+        self.assertNotIn("unsafe", policy)
+        self.assertNotIn("*", policy)
+        self.assertIn("worker-src 'self'", policy)      # our own copy of the map's worker
+
     def test_only_one_log_format(self):
         # Another format could reintroduce what this one leaves out.
         self.assertEqual(re.findall(r"^\s*log_format\s+(\S+)", self.code, re.M), ["crsw"])

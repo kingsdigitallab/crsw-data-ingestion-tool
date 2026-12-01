@@ -776,6 +776,82 @@ class TestExtent(CatalogueBase):
         self.assertNotIn("<dt>Extent</dt>", c.get("/datasets/" + AMBER).text)
         self.assertNotIn("bbox", c.get("/datasets.json").json()["datasets"][0])
 
+    def box_the_index(self, *identifiers):
+        rows = index_mod.rows(self.s3, "crsw")
+        for r in rows:
+            if r["identifier"] in identifiers:
+                r["bbox"] = [-77.92, 17.93, -76.72, 18.49]
+        index_mod.write(self.s3, "crsw", "index", rows)
+
+    def put_extents(self, *lines):
+        self.s3.put_object(Bucket="crsw", Key="index/extents.jsonl",
+                           Body="".join(json.dumps(x) + "\n" for x in lines).encode("utf-8"))
+
+    FILES = [{"member": "kingston.geojson", "checksum": "a", "bbox": [-76.85, 17.93, -76.72, 18.05]},
+             {"member": "maps/<b>.shp", "checksum": "b", "bbox": [-77.92, 18.47, -77.89, 18.49]},
+             {"member": "no-crs.shp", "checksum": "c", "skipped": "no coordinate system"},
+             {"member": "bad.gpkg", "checksum": "d", "bbox": [1, 2, "x", 4]}]
+
+    def test_each_file_has_its_own_box_and_the_map_waits_to_be_asked(self):
+        self.box_the_index(GREEN)
+        self.put_extents({"identifier": GREEN, "bbox": [-77.92, 17.93, -76.72, 18.49],
+                          "files": self.FILES})
+        page = self.app().get("/datasets/" + GREEN).text
+        self.assertIn("<h2>Where the files are</h2>", page)
+        self.assertIn("<tr><td><code>kingston.geojson</code></td>"
+                      "<td>17.93°N to 18.05°N, 76.85°W to 76.72°W</td></tr>", page)
+        # A file name is text wherever it goes.
+        self.assertIn("<code>maps/&lt;b&gt;.shp</code>", page)
+        self.assertNotIn("<b>.shp", page)
+        # Skipped files and damaged boxes are left out.
+        self.assertNotIn("no-crs.shp", page)
+        self.assertNotIn("bad.gpkg", page)
+        # The map: a button, the boxes as data, our own script. Nothing
+        # from outside this service is named in a tag the browser fetches.
+        self.assertIn('<button type="button" id="show-map" hidden>Show map</button>', page)
+        self.assertIn('data-style="https://tiles.openfreemap.org/styles/liberty" hidden>', page)
+        self.assertIn('<script src="/static/extent.js" defer></script>', page)
+        self.assertIn("&#34;member&#34;: &#34;kingston.geojson&#34;", page)
+        self.assertNotIn("maplibre", page)
+        for tag in ("<script", "<link", "<img", "<iframe"):
+            for found in page.split(tag)[1:]:
+                self.assertNotIn("http", found.split(">")[0], tag)
+        self.assertIn('href="/privacy"', page)
+
+    def test_no_box_on_the_index_row_means_no_files_and_no_map(self):
+        # The promoter decides which sensitivities are located; an entry
+        # left in the extents file for a dataset without a box shows nothing.
+        self.put_extents({"identifier": GREEN, "files": self.FILES},
+                         {"identifier": AMBER, "files": self.FILES})
+        c = self.app()
+        for ident in (GREEN, AMBER):
+            page = c.get("/datasets/" + ident).text
+            self.assertNotIn("Where the files are", page)
+            self.assertNotIn("extent.js", page)
+            self.assertNotIn("openfreemap", page)
+
+    def test_a_box_with_no_extents_file_or_a_damaged_one_still_shows_the_page(self):
+        self.box_the_index(GREEN)
+        c = self.app()
+        page = c.get("/datasets/" + GREEN)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("<dt>Extent</dt>", page.text)
+        self.assertNotIn("Where the files are", page.text)
+        self.s3.put_object(Bucket="crsw", Key="index/extents.jsonl", Body=b"{not json\n")
+        page = self.app().get("/datasets/" + GREEN)
+        self.assertEqual(page.status_code, 200)
+        self.assertNotIn("Where the files are", page.text)
+
+    def test_the_map_library_is_our_own_copy(self):
+        c = self.app()
+        for name in ("maplibre-gl-csp.js", "maplibre-gl-csp-worker.js", "maplibre-gl.css",
+                     "LICENSE.txt"):
+            self.assertEqual(c.get("/static/vendor/maplibre/" + name).status_code, 200, name)
+        script = c.get("/static/extent.js").text
+        self.assertIn('"/static/vendor/maplibre/"', script)
+        self.assertNotIn("http", script.replace("https://tiles.openfreemap.org", ""))
+        self.assertIn("item.textContent = f.properties.member", script)
+
 
 class TestDownload(CatalogueBase):
     """Streamed through the service, resumable, only what the record
