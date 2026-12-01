@@ -115,17 +115,35 @@ class TestExtentOfAFile(unittest.TestCase):
         self.assertEqual(extents.vector_extent(gpkg), (LONDON_BOX, None))
         self.assertEqual(extents.raster_extent(geotiff("EPSG:27700")), (LONDON_BOX, None))
 
-    def test_a_shapefile_needs_its_parts(self):
+    def test_a_shapefile_is_read_from_its_header_and_its_prj(self):
         parts = written("s.shp", "ESRI Shapefile", "EPSG:27700", LONDON)
-        whole = extents.shapefile_bytes({"x/s." + e: b for e, b in parts.items()})
-        self.assertEqual(extents.vector_extent(whole), (LONDON_BOX, None))
-        self.assertEqual(extents.vector_extent(parts["shp"]), (None, extents.NOT_READABLE))
+        head = parts["shp"][:extents.SHP_HEAD_BYTES]
+        self.assertEqual(extents.shapefile_extent(head, parts["prj"]), (LONDON_BOX, None))
+        # The header's box is the one GDAL reports from the whole file.
+        with tempfile.TemporaryDirectory() as tmp:
+            for e, b in parts.items():
+                with open(os.path.join(tmp, "s." + e), "wb") as f:
+                    f.write(b)
+            info = extents.gdal()[0].read_info(os.path.join(tmp, "s.shp"),
+                                               force_total_bounds=True)
+        self.assertEqual(extents.to_wgs84(info["crs"], info["total_bounds"]), (LONDON_BOX, None))
+        # Not a shapefile, cut short, or with nothing in it.
+        self.assertEqual(extents.shapefile_extent(b"x" * 100, parts["prj"]),
+                         (None, extents.NOT_READABLE))
+        self.assertEqual(extents.shapefile_extent(head[:60], parts["prj"]),
+                         (None, extents.NOT_READABLE))
+        empty = written("s.shp", "ESRI Shapefile", "EPSG:27700", [])
+        self.assertEqual(extents.shapefile_extent(empty["shp"][:100], empty["prj"]),
+                         (None, extents.NO_FEATURES))
 
     def test_no_coordinate_system_is_never_guessed(self):
         parts = written("s.shp", "ESRI Shapefile", None, LONDON)
         self.assertNotIn("prj", parts)
-        whole = extents.shapefile_bytes({"s." + e: b for e, b in parts.items()})
-        self.assertEqual(extents.vector_extent(whole), (None, extents.NO_CRS))
+        head = parts["shp"][:extents.SHP_HEAD_BYTES]
+        self.assertEqual(extents.shapefile_extent(head, None), (None, extents.NO_CRS))
+        self.assertEqual(extents.shapefile_extent(head, b"  \n"), (None, extents.NO_CRS))
+        self.assertEqual(extents.shapefile_extent(head, b"not a coordinate system"),
+                         (None, extents.NOT_READABLE))
         self.assertEqual(extents.raster_extent(geotiff(None)), (None, extents.NO_CRS))
 
     def test_nothing_in_it_and_not_spatial_at_all(self):
@@ -162,10 +180,14 @@ class TestBuild(unittest.TestCase):
         self.assertEqual((s.files, s.spatial, s.read, s.kept, s.located),
                          (len(files), 3, 3, 0, 2))
         self.assertEqual(s.skipped, {extents.NOT_SPATIAL: 1})
-        # The text file was never fetched; the shapefile's parts were.
+        # The text file was never fetched. Of the shapefile, only the
+        # opening bytes of the .shp and the .prj were.
         asked = {m for m, _ in store.asked}
         self.assertNotIn("readme.txt", asked)
-        self.assertIn("maps/roads.prj", asked)
+        self.assertIn(("maps/roads.shp", extents.SHP_HEAD_BYTES), store.asked)
+        self.assertIn(("maps/roads.prj", None), store.asked)
+        self.assertEqual({m for m in asked if m.startswith("maps/")},
+                         {"maps/roads.shp", "maps/roads.prj"})
 
     def test_no_spatial_file_no_line(self):
         line, s = Store({"a.csv": b"a,b\n"}).build()
@@ -206,6 +228,19 @@ class TestBuild(unittest.TestCase):
         line, s = store.build(cap=10)
         self.assertEqual(line["files"][0]["skipped"], extents.TOO_LARGE)
         self.assertEqual(store.asked, [])
+
+    def test_a_shapefile_of_any_size_is_read_from_its_opening_bytes(self):
+        shp = written("s.shp", "ESRI Shapefile", "EPSG:27700", LONDON)
+        store = Store({"maps/Big." + e: b for e, b in shp.items()})
+        store.files["maps/Big.shp"] += b"\0" * 50000      # shapes that are never fetched
+        line, s = store.build(cap=10)             # far over the cap, and it does not matter
+        self.assertEqual(line["bbox"], LONDON_BOX)
+        self.assertEqual(sorted(store.asked), [("maps/Big.prj", None),
+                                               ("maps/Big.shp", extents.SHP_HEAD_BYTES)])
+        # A .shp with no .prj beside it is still not guessed.
+        del store.files["maps/Big.prj"]
+        line, _ = store.build()
+        self.assertEqual(line["files"][0]["skipped"], extents.NO_CRS)
 
     def test_a_large_raster_is_read_from_its_opening_bytes(self):
         tif = geotiff("EPSG:27700", pixels=1500)

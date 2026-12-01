@@ -71,8 +71,8 @@ class PromoterConfig:
     # The bounding box of a dataset's spatial files (promoter/extents.py):
     # off unless PROMOTER_EXTENTS=1, and then only for the sensitivities
     # listed, because a tight box says where sensitive sites are. A
-    # vector file over the size cap is skipped; a GeoTIFF is read from
-    # its opening bytes whatever its size.
+    # vector file over the size cap is skipped; a shapefile and a GeoTIFF
+    # are read from their opening bytes whatever their size.
     extents: bool = False
     extent_sensitivities: Tuple[str, ...] = ("green",)
     extents_max_file_bytes: int = 200 * 1024 * 1024
