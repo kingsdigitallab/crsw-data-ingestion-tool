@@ -363,6 +363,25 @@ click. The page is on whenever the embedding model is (a blank
 by an inferred subject or place was considered with it and dropped:
 the vector carries the subject labels and scope notes already.
 
+**1 December 2026, every filter takes several values.** Asked for by
+the Centre after testing: a combination of themes or domains could not
+be asked for. Each filter on the find page (strand, state, sensitivity,
+subject, place, file type) is now a set of tick boxes in the same plain
+GET form, still with no script, and Domain is a filter for the first
+time. The rule is in `Catalogue.search` alone: a dataset passes a
+filter when it matches ANY of its values, and is listed when it passes
+EVERY filter in use ("all" within a filter was judged too exclusive).
+Subject and place still expand through their hierarchies, each value on
+its own, and the results are joined. Domain matches any of a dataset's
+domains (the index's `domains` column), not only the primary. In the
+address a filter is repeated (`?subject=a&subject=b`); a link with one
+value reads as it always did. `/datasets.json` takes the same and, for
+one value, answers as before (`subject_filter`, `place_filter`); for
+several it carries `subject_filters` and `place_filters`, one entry
+each. The form's pickers are unaffected. No change to the index, the
+promoter or the record. "Search by meaning or content" is not part of
+this.
+
 ## 6. Sequence
 
 1. **Now, with no external dependency.** Fix the "derived from" defect and

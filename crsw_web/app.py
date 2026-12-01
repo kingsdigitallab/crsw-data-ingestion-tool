@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from urllib.parse import quote, urlencode
 
 from botocore.exceptions import ClientError
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from markupsafe import Markup, escape
 from fastapi.staticfiles import StaticFiles
@@ -31,7 +31,8 @@ from crsw_deposit import (authority, deposit_logic, filetypes, keys,
 from . import s3
 from .access import may_download
 from .auth import User, make_authenticator, peer_address
-from .catalogue import PER_CHOICES, PER_DEFAULT, Catalogue, counted, group_projects, page_of, uk_time
+from .catalogue import (PER_CHOICES, PER_DEFAULT, Catalogue, counted, either,
+                        group_projects, many, page_of, uk_time)
 from .llm import Platform, PlatformError
 from .passages import (open_index, split_sentences, mark_closest, word_pattern,
                        question_stems)
@@ -364,11 +365,33 @@ def create_app(settings: Optional[Settings] = None,
             "abstract": abstract[:200] + ("…" if len(abstract) > 200 else "")}
 
     def search_args(q, strand, state, sensitivity, subject, project, place="",
-                    filetype=""):
-        return dict(q=q, strand=strand or None, state=state or None,
-                    sensitivity=sensitivity or None, subject=subject or None,
-                    project=project or None, place=place or None,
-                    filetype=filetype or None)
+                    filetype="", domain=""):
+        """The find page's filters for Catalogue.search. Each may be one
+        value or several (a list from the address); blanks mean no filter."""
+        return dict(q=q, strand=many(strand) or None, state=many(state) or None,
+                    sensitivity=many(sensitivity) or None, subject=many(subject) or None,
+                    project=project or None, place=many(place) or None,
+                    filetype=many(filetype) or None, domain=many(domain) or None)
+
+    def filter_words(subject_views, place_views_, filetypes_, domains_) -> str:
+        """The end of the count line: what the filters asked for, each
+        filter's values joined by "or" because any of them matches."""
+        words = ""
+        narrower = sum(v["narrower"] for v in subject_views)
+        if len(subject_views) > 1 or narrower:
+            words += " with subject " + either([v["asked"] for v in subject_views])
+            if narrower:
+                words += " (and %d narrower term%s)" % (narrower, "" if narrower == 1 else "s")
+        if domains_:
+            words += " in domain " + either(domains_)
+        if place_views_:
+            words += " covering " + either([v["label"] for v in place_views_])
+            if any(v["how"] == "hierarchy" for v in place_views_):
+                words += (" (or a place containing or inside it)" if len(place_views_) == 1
+                          else " (or a place containing or inside one of them)")
+        if filetypes_:
+            words += " holding %s files" % either(["." + e for e in filetypes_])
+        return words
 
     def place_view(cat: Catalogue, place: str) -> Optional[Dict]:
         """How a place filter was read (r11 §4): the codes it matched
@@ -442,16 +465,26 @@ def create_app(settings: Optional[Settings] = None,
         return (saved if saved in PER_CHOICES else PER_DEFAULT), False
 
     @app.get("/datasets", response_class=HTMLResponse)
-    def datasets_page(request: Request, q: str = "", strand: str = "", state: str = "",
-                      sensitivity: str = "", subject: str = "", project: str = "",
-                      place: str = "", filetype: str = "", page: int = 1,
+    def datasets_page(request: Request, q: str = "",
+                      strand: List[str] = Query(default=[]),
+                      state: List[str] = Query(default=[]),
+                      sensitivity: List[str] = Query(default=[]),
+                      subject: List[str] = Query(default=[]), project: str = "",
+                      place: List[str] = Query(default=[]),
+                      filetype: List[str] = Query(default=[]),
+                      domain: List[str] = Query(default=[]), page: int = 1,
                       per: Optional[int] = None, user: User = Depends(current_user)):
         cat = need_read()
         per, remember = per_from(per, request)
-        filetype = filetype.strip().lstrip(".").lower()
+        # Every filter takes several values: any of them within a filter,
+        # every filter together (Catalogue.search).
+        strand, state, sensitivity = many(strand), many(state), many(sensitivity)
+        subject, place, domain = many(subject), many(place), many(domain)
+        filetype = [e.lstrip(".").lower() for e in many(filetype)]
         results = cat.search(**search_args(q, strand, state, sensitivity, subject,
-                                           project, place, filetype))
-        view = subject_view(cat, subject, results)
+                                           project, place, filetype, domain))
+        views = [subject_view(cat, s, results) for s in subject]
+        place_views_ = [place_view(cat, p) for p in place]
         # Projects first (r11 find page): the list folds into projects,
         # ten a page, closed while browsing and open once something
         # narrowed the list.
@@ -459,26 +492,30 @@ def create_app(settings: Optional[Settings] = None,
         shown, page, pages, per = page_of(groups, page, per)
         for g in shown:
             g["size"] = record.human_bytes(g["bytes"])
-        query = [(k, v) for k, v in (("q", q), ("strand", strand), ("state", state),
-                                     ("sensitivity", sensitivity), ("subject", subject),
-                                     ("project", project), ("place", place),
-                                     ("filetype", filetype)) if v]
+        query = [(k, v) for k, vs in (("q", [q]), ("strand", strand), ("state", state),
+                                      ("sensitivity", sensitivity), ("subject", subject),
+                                      ("domain", domain), ("project", [project]),
+                                      ("place", place), ("filetype", filetype))
+                 for v in vs if v]
 
         def pager_url(to_page: int, to_per: int) -> str:
             return "/datasets?" + urlencode(query + [("page", to_page), ("per", to_per)])
 
         response = templates.TemplateResponse(request, "datasets.html", {
             "user": user, "q": q, "strand": strand, "state": state,
-            "sensitivity": sensitivity, "subject": view["selected"] if view else subject,
+            "sensitivity": sensitivity,
+            # What is shown as ticked: a retired term's one successor in its place.
+            "subject": [v["selected"] for v in views if v["selected"]],
             "strands": keys.STRANDS, "states": keys.STATES,
             "sensitivities": keys.SENSITIVITIES, "subject_groups": subject_groups(cat),
-            "subject_filter": view, "subject_notice": view["notice"] if view else None,
+            "subject_notices": [v["notice"] for v in views if v["notice"]],
             "place": place, "place_groups": group_places(cat.place_options()),
-            "place_filter": place_view(cat, place),
             "filetype": filetype, "filetypes": cat.extensions(),
+            "domain": domain, "domains": vocab.domains(vocab_cache.current()),
+            "filter_words": filter_words(views, place_views_, filetype, domain),
             "results": results, "groups": shown,
             "opened": bool(q or strand or state or sensitivity or subject or project or place
-                           or filetype),
+                           or filetype or domain),
             "n_projects": len(groups),
             "counted": counted([d for g in groups for d in g["datasets"]]),
             "page": page, "pages": pages, "per": per,
@@ -493,24 +530,36 @@ def create_app(settings: Optional[Settings] = None,
         return response
 
     @app.get("/datasets.json")
-    def datasets_json(q: str = "", strand: str = "", state: str = "", sensitivity: str = "",
-                      subject: str = "", project: str = "", place: str = "",
-                      filetype: str = "", limit: int = 50,
+    def datasets_json(q: str = "", strand: List[str] = Query(default=[]),
+                      state: List[str] = Query(default=[]),
+                      sensitivity: List[str] = Query(default=[]),
+                      subject: List[str] = Query(default=[]), project: str = "",
+                      place: List[str] = Query(default=[]),
+                      filetype: List[str] = Query(default=[]),
+                      domain: List[str] = Query(default=[]), limit: int = 50,
                       user: User = Depends(current_user)):
         cat = need_read()
         limit = max(1, min(limit, 500))
+        subject, place = many(subject), many(place)
         rows = cat.search(limit=limit,
                           **search_args(q, strand, state, sensitivity, subject, project, place,
-                                        filetype))
+                                        filetype, domain))
         out = {"datasets": [public_row(r) for r in rows], "built_at": cat.built_at()}
-        view = subject_view(cat, subject, rows)
-        if view:
-            out["subject_filter"] = subject_public(view)
-            if view["notice"]:
-                out["notice"] = view["notice"]
-        pview = place_view(cat, place)
-        if pview:
-            out["place_filter"] = place_public(pview)
+        # One value in a filter: said as it always was (`subject_filter`,
+        # `place_filter`, `notice`). Several: one entry each, in the plural.
+        views = [subject_view(cat, s, rows) for s in subject]
+        if len(views) == 1:
+            out["subject_filter"] = subject_public(views[0])
+        elif views:
+            out["subject_filters"] = [subject_public(v) for v in views]
+        notices = [v["notice"] for v in views if v["notice"]]
+        if notices:
+            out["notice"] = " ".join(notices)
+        pviews = [place_view(cat, p) for p in place]
+        if len(pviews) == 1:
+            out["place_filter"] = place_public(pviews[0])
+        elif pviews:
+            out["place_filters"] = [place_public(v) for v in pviews]
         return out
 
     # --- search by meaning or content (finding-and-reuse.md §5 and §7) ------
